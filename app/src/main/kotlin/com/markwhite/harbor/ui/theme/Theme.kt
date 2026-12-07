@@ -100,6 +100,8 @@ val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
 /** Headings in the panel's condensed face; body text stays the system's, for reading. */
 private val typography = Typography().let { t ->
     t.copy(
+        displaySmall = t.displaySmall.copy(fontFamily = Condensed, fontWeight = FontWeight.Bold),
+        headlineLarge = t.headlineLarge.copy(fontFamily = Condensed, fontWeight = FontWeight.Bold),
         headlineMedium = t.headlineMedium.copy(fontFamily = Condensed, fontWeight = FontWeight.Bold),
         headlineSmall = t.headlineSmall.copy(fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 28.sp),
         titleLarge = t.titleLarge.copy(fontFamily = Condensed, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, letterSpacing = 0.01.em),

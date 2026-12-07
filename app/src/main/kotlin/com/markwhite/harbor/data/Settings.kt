@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 
 enum class KnobGesture { Vertical, Circular, Both, Horizontal }
 enum class KeybedMode { TwoTiers, SingleRow }
+enum class LibraryViewMode { List, Grid }
 enum class BufferMode { LowLatency, Stable, Balanced }
 enum class RecordingFormat(val label: String, val ext: String, val mime: String, val nativeCode: Int) {
     Wav16("WAV 16", "wav", "audio/x-wav", 0),
@@ -52,6 +53,10 @@ class Settings(context: Context) {
     val keybedMode: StateFlow<KeybedMode> = _keybedMode
     fun setKeybedMode(v: KeybedMode) { prefs.edit { putInt("keybed", v.ordinal) }; _keybedMode.value = v }
 
+    private val _libraryViewMode = flow { LibraryViewMode.entries.getOrElse(prefs.getInt("libraryViewMode", 0)) { LibraryViewMode.List } }
+    val libraryViewMode: StateFlow<LibraryViewMode> = _libraryViewMode
+    fun setLibraryViewMode(v: LibraryViewMode) { prefs.edit { putInt("libraryViewMode", v.ordinal) }; _libraryViewMode.value = v }
+
     /** Active phone-portrait page: 0 full panel, 1 controls only (no keys), 2 screen on case, 3 dark screen. */
     private val _portraitPage = flow { prefs.getInt("portraitPage", 0).coerceIn(0, 3) }
     val portraitPage: StateFlow<Int> = _portraitPage
@@ -81,6 +86,11 @@ class Settings(context: Context) {
     /** 0 off, 1 C only, 2 all */
     val noteNames: StateFlow<Int> = _noteNames
     fun setNoteNames(v: Int) { prefs.edit { putInt("noteNames", v) }; _noteNames.value = v }
+
+    private val _velocityKeys = flow { prefs.getBoolean("velocityKeys", false) }
+    /** Map vertical touch position on each key (top = soft, bottom = loud) to key velocity. */
+    val velocityKeys: StateFlow<Boolean> = _velocityKeys
+    fun setVelocityKeys(v: Boolean) { prefs.edit { putBoolean("velocityKeys", v) }; _velocityKeys.value = v }
 
     private val _smoothLcd = flow { prefs.getBoolean("smoothLcd", false) }
     val smoothLcd: StateFlow<Boolean> = _smoothLcd

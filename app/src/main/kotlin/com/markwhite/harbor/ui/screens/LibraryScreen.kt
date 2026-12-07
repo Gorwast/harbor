@@ -3,6 +3,7 @@ package com.markwhite.harbor.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,6 +91,7 @@ import com.markwhite.harbor.data.FirmwareNotes
 import com.markwhite.harbor.data.FirmwareSort
 import com.markwhite.harbor.data.FirmwareStore
 import com.markwhite.harbor.data.InstalledPackage
+import com.markwhite.harbor.data.LibraryViewMode
 import com.markwhite.harbor.data.LocalSort
 import com.markwhite.harbor.data.RecordingSort
 import com.markwhite.harbor.data.isOnline
@@ -122,6 +129,7 @@ fun LibraryScreen(
     val installed by app.store.installed.collectAsState()
     val downloading by app.store.downloading.collectAsState()
     val saveRev by app.saves.revision.collectAsState()
+    val viewMode by app.settings.libraryViewMode.collectAsState()
 
     var tab by remember(initialTab) {
         mutableStateOf(initialTab ?: if (app.store.installed.value.isNotEmpty()) LibraryTab.OnDevice else LibraryTab.Catalog)
@@ -234,6 +242,16 @@ fun LibraryScreen(
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
+                if (tab == LibraryTab.OnDevice || tab == LibraryTab.Catalog) {
+                    IconButton(onClick = {
+                        app.settings.setLibraryViewMode(
+                            if (viewMode == LibraryViewMode.List) LibraryViewMode.Grid else LibraryViewMode.List,
+                        )
+                    }) {
+                        if (viewMode == LibraryViewMode.List) GridViewGlyph(Tokens.ink)
+                        else ListViewGlyph(Tokens.ink)
+                    }
+                }
                 if (tab != LibraryTab.Storage) {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                         Icon(Icons.Filled.Search, "Search")
@@ -300,11 +318,13 @@ fun LibraryScreen(
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         val totalBytes = remember(installed) { installed.sumOf { it.size } }
                         val (favorites, others) = remember(onDeviceList) { onDeviceList.partition { it.favorite } }
-                        LazyColumn(
+                        LazyVerticalGrid(
+                            columns = if (viewMode == LibraryViewMode.Grid) GridCells.Adaptive(160.dp) else GridCells.Fixed(1),
                             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Card(
                                         shape = RoundedCornerShape(16.dp),
@@ -361,7 +381,7 @@ fun LibraryScreen(
                                 }
                             }
                             if (installed.isEmpty()) {
-                                item {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
                                     InfoCard {
                                         Text("No firmwares kept yet", style = MaterialTheme.typography.titleMedium)
                                         Text(
@@ -376,56 +396,84 @@ fun LibraryScreen(
                                     }
                                 }
                             } else if (onDeviceList.isEmpty()) {
-                                item { Text("No downloaded firmwares match your search.", color = Tokens.dim) }
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("No downloaded firmwares match your search.", color = Tokens.dim)
+                                }
                             } else {
                                 if (favorites.isNotEmpty()) {
-                                    item { Section("Favourites") }
-                                    items(favorites, key = { "fav-${it.sha}" }) { pkg ->
+                                    item(span = { GridItemSpan(maxLineSpan) }) { Section("Favourites") }
+                                    gridItems(favorites, key = { "fav-${it.sha}" }) { pkg ->
                                         val entry = app.catalog.byId(pkg.catalogId)
                                         val sectors = remember(pkg.sha, saveRev) { app.saves.sectorCount(pkg.sha) }
                                         val saveBytes = remember(pkg.sha, saveRev) { app.saves.sizeBytes(pkg.sha) }
-                                        OnDeviceCard(
-                                            app = app,
-                                            pkg = pkg,
-                                            entry = entry,
-                                            docked = ui.docked?.pkg?.sha == pkg.sha,
-                                            clock = app.settings.clock(pkg.sha),
-                                            saveSectors = sectors,
-                                            saveBytes = saveBytes,
-                                            updateAvailable = isUpdateAvailable(entry, installed),
-                                            onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
-                                            onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
-                                            onEditNote = { editingNote = pkg },
-                                            onExport = { exportBackup(pkg) },
-                                            onRemove = { removingPkg = pkg },
-                                            onDetails = { entry?.let { selected = it } },
-                                        )
+                                        if (viewMode == LibraryViewMode.Grid) {
+                                            OnDeviceGridCard(
+                                                app = app,
+                                                pkg = pkg,
+                                                entry = entry,
+                                                docked = ui.docked?.pkg?.sha == pkg.sha,
+                                                saveSectors = sectors,
+                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
+                                                onDetails = { entry?.let { selected = it } ?: run { removingPkg = pkg } },
+                                            )
+                                        } else {
+                                            OnDeviceCard(
+                                                app = app,
+                                                pkg = pkg,
+                                                entry = entry,
+                                                docked = ui.docked?.pkg?.sha == pkg.sha,
+                                                clock = app.settings.clock(pkg.sha),
+                                                saveSectors = sectors,
+                                                saveBytes = saveBytes,
+                                                updateAvailable = isUpdateAvailable(entry, installed),
+                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
+                                                onEditNote = { editingNote = pkg },
+                                                onExport = { exportBackup(pkg) },
+                                                onRemove = { removingPkg = pkg },
+                                                onDetails = { entry?.let { selected = it } },
+                                            )
+                                        }
                                     }
                                 }
                                 if (others.isNotEmpty()) {
                                     if (favorites.isNotEmpty()) {
-                                        item { Section("All on device") }
+                                        item(span = { GridItemSpan(maxLineSpan) }) { Section("All on device") }
                                     }
-                                    items(others, key = { it.sha }) { pkg ->
+                                    gridItems(others, key = { it.sha }) { pkg ->
                                         val entry = app.catalog.byId(pkg.catalogId)
                                         val sectors = remember(pkg.sha, saveRev) { app.saves.sectorCount(pkg.sha) }
                                         val saveBytes = remember(pkg.sha, saveRev) { app.saves.sizeBytes(pkg.sha) }
-                                        OnDeviceCard(
-                                            app = app,
-                                            pkg = pkg,
-                                            entry = entry,
-                                            docked = ui.docked?.pkg?.sha == pkg.sha,
-                                            clock = app.settings.clock(pkg.sha),
-                                            saveSectors = sectors,
-                                            saveBytes = saveBytes,
-                                            updateAvailable = isUpdateAvailable(entry, installed),
-                                            onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
-                                            onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
-                                            onEditNote = { editingNote = pkg },
-                                            onExport = { exportBackup(pkg) },
-                                            onRemove = { removingPkg = pkg },
-                                            onDetails = { entry?.let { selected = it } },
-                                        )
+                                        if (viewMode == LibraryViewMode.Grid) {
+                                            OnDeviceGridCard(
+                                                app = app,
+                                                pkg = pkg,
+                                                entry = entry,
+                                                docked = ui.docked?.pkg?.sha == pkg.sha,
+                                                saveSectors = sectors,
+                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
+                                                onDetails = { entry?.let { selected = it } ?: run { removingPkg = pkg } },
+                                            )
+                                        } else {
+                                            OnDeviceCard(
+                                                app = app,
+                                                pkg = pkg,
+                                                entry = entry,
+                                                docked = ui.docked?.pkg?.sha == pkg.sha,
+                                                clock = app.settings.clock(pkg.sha),
+                                                saveSectors = sectors,
+                                                saveBytes = saveBytes,
+                                                updateAvailable = isUpdateAvailable(entry, installed),
+                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
+                                                onEditNote = { editingNote = pkg },
+                                                onExport = { exportBackup(pkg) },
+                                                onRemove = { removingPkg = pkg },
+                                                onDetails = { entry?.let { selected = it } },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -460,12 +508,14 @@ fun LibraryScreen(
             LibraryTab.Catalog -> {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                        LazyColumn(
+                        LazyVerticalGrid(
+                            columns = if (viewMode == LibraryViewMode.Grid) GridCells.Adaptive(160.dp) else GridCells.Fixed(1),
                             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (!online) {
-                                item {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
                                     Card(
                                         shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(containerColor = Color(0xF23A2C14)),
@@ -487,7 +537,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
@@ -542,41 +592,26 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            if (catalogList.isEmpty()) item { Text("No firmwares match your filter.") }
+                            if (catalogList.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) { Text("No firmwares match your filter.") }
+                            }
                             if (sort == FirmwareSort.Default) {
                                 val (checked, hubOnly) = catalogList.partition { !it.hubOnly }
-                                items(checked, key = { it.id }) { e ->
+                                gridItems(checked, key = { it.id }) { e ->
                                     val kept = installed.filter { it.catalogId == e.id }.maxByOrNull { it.addedAt }
-                                    FirmwareCard(
-                                        app = app,
-                                        e = e,
-                                        kept = kept != null,
-                                        docked = ui.docked?.entry?.id == e.id,
-                                        clock = kept?.let { app.settings.clock(it.sha) },
-                                        size = kept?.size,
-                                        progress = downloading[e.id],
-                                        online = online,
-                                        showStats = false,
-                                        onPlay = { play(e) },
-                                        onKeepOffline = { keepOffline(e) },
-                                        onDetails = { selected = e },
-                                        onOpenByo = { openFile(e) },
-                                    )
-                                }
-                                if (hubOnly.isNotEmpty()) {
-                                    item {
-                                        Column(Modifier.padding(top = 8.dp)) {
-                                            Section("More from the FM-1 Firmware Hub")
-                                            Text(
-                                                "Newer firmwares the emulator's authors haven't checked yet. Most run; some may not.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Tokens.dim,
-                                                modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                                            )
-                                        }
-                                    }
-                                    items(hubOnly, key = { it.id }) { e ->
-                                        val kept = installed.filter { it.catalogId == e.id }.maxByOrNull { it.addedAt }
+                                    if (viewMode == LibraryViewMode.Grid) {
+                                        FirmwareGridCard(
+                                            app = app,
+                                            e = e,
+                                            kept = kept != null,
+                                            docked = ui.docked?.entry?.id == e.id,
+                                            progress = downloading[e.id],
+                                            online = online,
+                                            onPlay = { play(e) },
+                                            onDetails = { selected = e },
+                                            onOpenByo = { openFile(e) },
+                                        )
+                                    } else {
                                         FirmwareCard(
                                             app = app,
                                             e = e,
@@ -594,27 +629,86 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
+                                if (hubOnly.isNotEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Column(Modifier.padding(top = 8.dp)) {
+                                            Section("More from the FM-1 Firmware Hub")
+                                            Text(
+                                                "Newer firmwares the emulator's authors haven't checked yet. Most run; some may not.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Tokens.dim,
+                                                modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                                            )
+                                        }
+                                    }
+                                    gridItems(hubOnly, key = { it.id }) { e ->
+                                        val kept = installed.filter { it.catalogId == e.id }.maxByOrNull { it.addedAt }
+                                        if (viewMode == LibraryViewMode.Grid) {
+                                            FirmwareGridCard(
+                                                app = app,
+                                                e = e,
+                                                kept = kept != null,
+                                                docked = ui.docked?.entry?.id == e.id,
+                                                progress = downloading[e.id],
+                                                online = online,
+                                                onPlay = { play(e) },
+                                                onDetails = { selected = e },
+                                                onOpenByo = { openFile(e) },
+                                            )
+                                        } else {
+                                            FirmwareCard(
+                                                app = app,
+                                                e = e,
+                                                kept = kept != null,
+                                                docked = ui.docked?.entry?.id == e.id,
+                                                clock = kept?.let { app.settings.clock(it.sha) },
+                                                size = kept?.size,
+                                                progress = downloading[e.id],
+                                                online = online,
+                                                showStats = false,
+                                                onPlay = { play(e) },
+                                                onKeepOffline = { keepOffline(e) },
+                                                onDetails = { selected = e },
+                                                onOpenByo = { openFile(e) },
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
-                                items(catalogList, key = { it.id }) { e ->
+                                gridItems(catalogList, key = { it.id }) { e ->
                                     val kept = installed.filter { it.catalogId == e.id }.maxByOrNull { it.addedAt }
-                                    FirmwareCard(
-                                        app = app,
-                                        e = e,
-                                        kept = kept != null,
-                                        docked = ui.docked?.entry?.id == e.id,
-                                        clock = kept?.let { app.settings.clock(it.sha) },
-                                        size = kept?.size,
-                                        progress = downloading[e.id],
-                                        online = online,
-                                        showStats = true,
-                                        onPlay = { play(e) },
-                                        onKeepOffline = { keepOffline(e) },
-                                        onDetails = { selected = e },
-                                        onOpenByo = { openFile(e) },
-                                    )
+                                    if (viewMode == LibraryViewMode.Grid) {
+                                        FirmwareGridCard(
+                                            app = app,
+                                            e = e,
+                                            kept = kept != null,
+                                            docked = ui.docked?.entry?.id == e.id,
+                                            progress = downloading[e.id],
+                                            online = online,
+                                            onPlay = { play(e) },
+                                            onDetails = { selected = e },
+                                            onOpenByo = { openFile(e) },
+                                        )
+                                    } else {
+                                        FirmwareCard(
+                                            app = app,
+                                            e = e,
+                                            kept = kept != null,
+                                            docked = ui.docked?.entry?.id == e.id,
+                                            clock = kept?.let { app.settings.clock(it.sha) },
+                                            size = kept?.size,
+                                            progress = downloading[e.id],
+                                            online = online,
+                                            showStats = true,
+                                            onPlay = { play(e) },
+                                            onKeepOffline = { keepOffline(e) },
+                                            onDetails = { selected = e },
+                                            onOpenByo = { openFile(e) },
+                                        )
+                                    }
                                 }
                             }
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         "Firmware list: The Firmware Hub – thefirmwarehub.com",
@@ -886,7 +980,7 @@ private fun FirmwareCard(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onDetails),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FirmwareImage(app, e.image, null, 160.dp)
+            FirmwareImage(app, e.cardImage, null, 160.dp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Monogram(e.id, e.name)
                 Column(Modifier.weight(1f)) {
@@ -982,6 +1076,227 @@ private fun Monogram(id: String, name: String) {
 }
 
 @Composable
+private fun GridViewGlyph(color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val gap = size.width * 0.14f
+        val cell = (size.width - gap) / 2f
+        val r = androidx.compose.ui.geometry.CornerRadius(cell * 0.22f)
+        for (row in 0..1) {
+            for (col in 0..1) {
+                drawRoundRect(
+                    color,
+                    topLeft = androidx.compose.ui.geometry.Offset(col * (cell + gap), row * (cell + gap)),
+                    size = androidx.compose.ui.geometry.Size(cell, cell),
+                    cornerRadius = r,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListViewGlyph(color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val barH = size.height * 0.18f
+        val gap = (size.height - barH * 3f) / 2f
+        val r = androidx.compose.ui.geometry.CornerRadius(barH * 0.4f)
+        for (i in 0..2) {
+            drawRoundRect(
+                color,
+                topLeft = androidx.compose.ui.geometry.Offset(0f, i * (barH + gap)),
+                size = androidx.compose.ui.geometry.Size(size.width, barH),
+                cornerRadius = r,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GridArtwork(app: HarborApp, url: String?, id: String, name: String, modifier: Modifier = Modifier) {
+    val image by produceState(url?.let { app.screenshots.cached(it) }, url) {
+        if (value == null && url != null) value = app.screenshots.load(url)
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(1.25f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Tokens.well),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = image
+        if (img != null) {
+            Image(img, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Monogram(id, name)
+        }
+    }
+}
+
+@Composable
+private fun FirmwareGridCard(
+    app: HarborApp,
+    e: FirmwareEntry,
+    kept: Boolean,
+    docked: Boolean,
+    progress: DownloadProgress?,
+    online: Boolean,
+    onPlay: () -> Unit,
+    onDetails: () -> Unit,
+    onOpenByo: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Tokens.card),
+        border = BorderStroke(1.dp, if (docked) Tokens.amber.copy(alpha = 0.65f) else Tokens.line.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onDetails),
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box {
+                GridArtwork(app, e.cardImage, e.id, e.name)
+                if (docked) {
+                    Text(
+                        "DOCKED",
+                        style = Eyebrow.copy(color = Tokens.amberHi, fontSize = 10.sp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xD9141518))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                } else if (kept) {
+                    Text(
+                        "↓ Kept",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Tokens.green,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xD9141518))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(e.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    e.author.ifBlank { e.kinds.firstOrNull()?.replaceFirstChar { it.uppercase() } ?: "FM-1" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tokens.dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (progress != null) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            when {
+                e.byo && !kept -> OutlinedButton(
+                    onClick = onOpenByo,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Open .fwsc…", maxLines = 1) }
+                e.playable && docked -> FilledTonalButton(
+                    onClick = onPlay,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Docked", maxLines = 1) }
+                e.playable && (kept || online) -> Button(
+                    onClick = onPlay,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp))
+                    Text("Play", Modifier.padding(start = 4.dp), maxLines = 1)
+                }
+                else -> Text(
+                    if (e.playable) "Needs internet" else "Unavailable",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Tokens.dim,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnDeviceGridCard(
+    app: HarborApp,
+    pkg: InstalledPackage,
+    entry: FirmwareEntry?,
+    docked: Boolean,
+    saveSectors: Int,
+    onPlay: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Tokens.card),
+        border = BorderStroke(1.dp, if (docked) Tokens.amber.copy(alpha = 0.65f) else Tokens.line.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onDetails),
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box {
+                GridArtwork(app, entry?.cardImage, pkg.catalogId.takeIf { it != "local" } ?: pkg.sha, pkg.name)
+                if (docked) {
+                    Text(
+                        "DOCKED",
+                        style = Eyebrow.copy(color = Tokens.amberHi, fontSize = 10.sp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xD9141518))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.align(Alignment.TopEnd).size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = if (pkg.favorite) "Remove from favourites" else "Add to favourites",
+                        tint = if (pkg.favorite) Tokens.amber else Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(pkg.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    formatBytes(pkg.size) + if (saveSectors > 0) " · ✓ saved" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tokens.dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (docked) {
+                FilledTonalButton(
+                    onClick = onPlay,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Docked", maxLines = 1) }
+            } else {
+                Button(
+                    onClick = onPlay,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp))
+                    Text("Play", Modifier.padding(start = 4.dp), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun FirmwareDetails(
     app: HarborApp,
     e: FirmwareEntry,
@@ -997,7 +1312,7 @@ fun FirmwareDetails(
     val versions = installed.filter { it.catalogId == e.id }.sortedByDescending { it.addedAt }
     var confirmReset by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FirmwareImage(app, e.image, "Screenshot of ${e.name}", 280.dp)
+        FirmwareImage(app, e.image ?: e.card, "Screenshot of ${e.name}", 280.dp)
         Text(e.title, style = MaterialTheme.typography.headlineSmall)
         Text("by " + listOf(e.author, e.license).filter { it.isNotBlank() }.joinToString(" · "), color = Tokens.dim)
         if (e.hubOnly) {
@@ -1008,6 +1323,7 @@ fun FirmwareDetails(
             )
         }
         Text(e.about)
+        CollapsibleQuickRefCard(entryId = e.id)
         FirmwareNotes.midiHint(e.id)?.let { Text("MIDI: $it", style = MaterialTheme.typography.bodySmall) }
         if (FirmwareNotes.makesNoSound(e.id)) {
             Text("${e.name} is a MIDI controller: it makes no sound of its own in Harbor.", style = MaterialTheme.typography.bodySmall)

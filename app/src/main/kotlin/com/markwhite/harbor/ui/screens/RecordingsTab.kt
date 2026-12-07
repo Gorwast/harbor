@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,6 +77,7 @@ import com.markwhite.harbor.HarborApp
 import com.markwhite.harbor.data.RecordingItem
 import com.markwhite.harbor.data.RecordingSort
 import com.markwhite.harbor.data.Recordings
+import com.markwhite.harbor.data.Waveform
 import com.markwhite.harbor.engine.RecordingPlayback
 import com.markwhite.harbor.engine.RecordingPlayer
 import com.markwhite.harbor.ui.theme.Mono
@@ -477,16 +479,48 @@ private fun MiniPlayerCard(
             if (playback.error != null) {
                 Text(playback.error, style = MaterialTheme.typography.bodySmall, color = Tokens.error)
             } else {
-                Slider(
-                    value = playback.positionMs.coerceIn(0L, duration).toFloat(),
-                    onValueChange = { onSeek(it.toLong()) },
-                    valueRange = 0f..duration.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Tokens.amberHi,
-                        activeTrackColor = Tokens.amber,
-                        inactiveTrackColor = Tokens.line,
-                    ),
-                )
+                val context = LocalContext.current
+                var waveform by remember(item.id) { mutableStateOf<FloatArray?>(null) }
+                LaunchedEffect(item.id) {
+                    waveform = Waveform.extract(context, item.uri, item.ext)
+                }
+                val progress = (playback.positionMs.coerceIn(0L, duration).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    waveform?.let { peaks ->
+                        Canvas(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            val n = peaks.size
+                            if (n > 0) {
+                                val step = size.width / n
+                                val barW = (step * 0.62f).coerceAtLeast(1.5f)
+                                val midY = size.height / 2f
+                                for (i in 0 until n) {
+                                    val frac = i.toFloat() / n
+                                    val barH = (peaks[i] * size.height).coerceAtLeast(3f)
+                                    val x = i * step + (step - barW) / 2f
+                                    drawRoundRect(
+                                        color = if (frac <= progress) Tokens.amber.copy(alpha = 0.72f) else Tokens.line.copy(alpha = 0.8f),
+                                        topLeft = Offset(x, midY - barH / 2f),
+                                        size = Size(barW, barH),
+                                        cornerRadius = CornerRadius(barW / 2f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Slider(
+                        value = playback.positionMs.coerceIn(0L, duration).toFloat(),
+                        onValueChange = { onSeek(it.toLong()) },
+                        valueRange = 0f..duration.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Tokens.amberHi,
+                            activeTrackColor = if (waveform != null) Tokens.amber.copy(alpha = 0.35f) else Tokens.amber,
+                            inactiveTrackColor = if (waveform != null) Color.Transparent else Tokens.line,
+                        ),
+                    )
+                }
                 Row(Modifier.fillMaxWidth()) {
                     Text(formatDurationMs(playback.positionMs), style = Mono, color = Tokens.dim)
                     Spacer(Modifier.weight(1f))

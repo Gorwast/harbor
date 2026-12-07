@@ -94,6 +94,12 @@ fun ControlsScreen(app: HarborApp, onBack: () -> Unit) {
             Choice("Keybed in phone portrait", listOf(KeybedMode.TwoTiers to "Two tiers", KeybedMode.SingleRow to "Single row"),
                 s.keybedMode.collectAsState().value, s::setKeybedMode)
             Choice("Note names on keys", listOf(0 to "Off", 1 to "C only", 2 to "All"), s.noteNames.collectAsState().value, s::setNoteNames)
+            SwitchRow(
+                "Velocity-sensitive keys",
+                s.velocityKeys.collectAsState().value,
+                "Top of key = soft, bottom = loud (for velocity-aware firmwares)",
+                s::setVelocityKeys,
+            )
         }
         Section("Haptics") {
             SwitchRow("Knob detents", s.hapticKnobs.collectAsState().value, onChange = s::setHapticKnobs)

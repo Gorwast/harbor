@@ -83,6 +83,14 @@ class KeybedGeometry(val tiers: List<IntRange>, val width: Float, val height: Fl
 
     fun hit(x: Float, y: Float): Int? = blacksFirst.firstOrNull { it.contains(x, y) }?.n
 
+    fun hitKey(x: Float, y: Float): Key? = blacksFirst.firstOrNull { it.contains(x, y) }
+
+    /** Normalized vertical position on a key: 0 at top (soft), 1 at bottom (loud). */
+    fun touchLevel(k: Key, y: Float): Float {
+        val span = (k.bottom - k.top).coerceAtLeast(1f)
+        return ((y - k.top) / span).coerceIn(0f, 1f)
+    }
+
     /** In drawing order: whites, then the blacks over them. */
     fun drawOrder(): List<Key> = whitesFirst
 }
@@ -98,16 +106,23 @@ val ONE_ROW = listOf(0..26)
 @Composable
 fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: PanelInput, modifier: Modifier = Modifier) {
     val pressed = remember { mutableStateListOf<Boolean>().apply { repeat(Fm1Panel.KEY_COUNT) { add(false) } } }
+    val pressVel = remember { mutableStateListOf<Float>().apply { repeat(Fm1Panel.KEY_COUNT) { add(1f) } } }
     val holds = remember { IntArray(Fm1Panel.KEY_COUNT) }
     val view = LocalView.current
     val p by rememberUpdatedState(prefs)
     val inp by rememberUpdatedState(input)
 
-    fun hold(n: Int, down: Boolean) {
+    fun hold(n: Int, down: Boolean, level: Float = 0.8f) {
         val before = holds[n]
         holds[n] = (before + if (down) 1 else -1).coerceAtLeast(0)
         if (before == 0 && holds[n] == 1) {
             pressed[n] = true
+            pressVel[n] = level
+            if (p.velocityKeys) {
+                // Top (0.0) = soft (~90 ms contact transit), bottom (1.0) = loud (~5 ms).
+                val us = (90_000f - level.coerceIn(0f, 1f) * 85_000f).toInt().coerceIn(4_000, 100_000)
+                inp.velocity(us)
+            }
             inp.key(Fm1Panel.FIRST_KEY_ID + n, true)
             if (p.hapticKeys) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         } else if (before > 0 && holds[n] == 0) {
@@ -152,15 +167,17 @@ fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: Pan
                                 for (c in ev.changes) {
                                     val was = owner[c.id]
                                     if (c.pressed) {
-                                        val k = geo.hit(c.position.x, c.position.y)
+                                        val hit = geo.hitKey(c.position.x, c.position.y)
+                                        val k = hit?.n
+                                        val level = if (hit != null) geo.touchLevel(hit, c.position.y) else 0.8f
                                         when {
-                                            was == null -> { owner[c.id] = k ?: -1; if (k != null) hold(k, true) }
+                                            was == null -> { owner[c.id] = k ?: -1; if (k != null) hold(k, true, level) }
                                             was >= 0 && k != was -> {
                                                 hold(was, false)
                                                 owner[c.id] = k ?: -1
-                                                if (k != null) hold(k, true) else owner[c.id] = -2 // slid off; may slide back on
+                                                if (k != null) hold(k, true, level) else owner[c.id] = -2 // slid off; may slide back on
                                             }
-                                            was == -2 && k != null -> { owner[c.id] = k; hold(k, true) }
+                                            was == -2 && k != null -> { owner[c.id] = k; hold(k, true, level) }
                                         }
                                         c.consume()
                                     } else if (was != null) {
@@ -205,7 +222,21 @@ fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: Pan
             }
             Canvas(Modifier.fillMaxSize()) {
                 for (k in geo.drawOrder()) {
-                    if (pressed[k.n]) drawKeyAndName(k, true)
+                    if (pressed[k.n]) {
+                        drawKeyAndName(k, true)
+                        if (prefs.velocityKeys) {
+                            val vel = pressVel[k.n].coerceIn(0.08f, 1f)
+                            val inset = if (k.black) 3.dp.toPx() else 5.dp.toPx()
+                            val barW = ((k.right - k.left) - inset * 2).coerceAtLeast(2f) * vel
+                            val barH = 3.dp.toPx()
+                            drawRoundRect(
+                                color = prefs.finish.accent.copy(alpha = 0.45f + 0.55f * vel),
+                                topLeft = Offset((k.left + k.right - barW) / 2f, k.bottom - barH - 4.dp.toPx()),
+                                size = Size(barW, barH),
+                                cornerRadius = CornerRadius(barH / 2f),
+                            )
+                        }
+                    }
                 }
             }
         }

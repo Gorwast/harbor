@@ -129,6 +129,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
         hapticKeys = s.hapticKeys.collectAsState().value,
         holdAssist = s.holdAssist.collectAsState().value,
         noteNames = s.noteNames.collectAsState().value,
+        velocityKeys = s.velocityKeys.collectAsState().value,
         smoothLcd = s.smoothLcd.collectAsState().value,
         flat = s.flatPanel.collectAsState().value,
         finish = com.markwhite.harbor.ui.panel.finishOf(finishId)

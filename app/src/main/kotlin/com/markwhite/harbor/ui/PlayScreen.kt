@@ -25,6 +25,8 @@ import com.markwhite.harbor.midi.TriggerKind
 import com.markwhite.harbor.ui.panel.LearnTarget
 import com.markwhite.harbor.ui.panel.LocalMidiLearn
 import com.markwhite.harbor.ui.panel.MidiLearnOverlayState
+import com.markwhite.harbor.ui.screens.CollapsibleQuickRefCard
+import com.markwhite.harbor.ui.screens.FirmwareQuickRefBody
 import com.markwhite.harbor.ui.screens.PanelAppearanceControls
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -150,6 +152,7 @@ class PanelState(val harbor: Harbor, val prefs: PanelPrefs, val leds: PanelLeds,
         override fun key(id: Int, down: Boolean) = harbor.key(id, down)
         override fun enc(id: Int, clicks: Int) = harbor.enc(id, clicks)
         override fun master(value: Int) = harbor.setMaster(value)
+        override fun velocity(us: Int) = harbor.velocity(us)
     }
 }
 
@@ -232,6 +235,7 @@ fun OverflowMenu(
     onPerformanceMode: (() -> Unit)?,
     onPanelColors: (() -> Unit)? = null,
     onMidiLearn: (() -> Unit)? = null,
+    onQuickRef: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -243,6 +247,7 @@ fun OverflowMenu(
             for ((label, s) in listOf("Library" to Screen.Library, "Recordings" to Screen.Recordings, "Saves & backup" to Screen.Saves)) {
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; go(s) })
             }
+            if (onQuickRef != null) DropdownMenuItem(text = { Text("Quick reference…") }, onClick = { open = false; onQuickRef() })
             if (onPanelColors != null) DropdownMenuItem(text = { Text("Panel colours…") }, onClick = { open = false; onPanelColors() })
             if (onMidiLearn != null) DropdownMenuItem(text = { Text("MIDI learn") }, onClick = { open = false; onMidiLearn() })
             if (onPerformanceMode != null) DropdownMenuItem(text = { Text("Performance mode") }, onClick = { open = false; onPerformanceMode() })
@@ -268,6 +273,7 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
     }
 
     var showColorsSheet by remember { mutableStateOf(false) }
+    var showQuickRefSheet by remember { mutableStateOf(false) }
     var midiLearnActive by remember { mutableStateOf(false) }
     var selectedSourceKey by remember { mutableStateOf<String?>(null) }
     var armedTarget by remember { mutableStateOf<LearnTarget?>(null) }
@@ -369,7 +375,7 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     FirmwareTitle(ui, go, Modifier.weight(1f))
                     Rec(ui, panel.harbor)
                     StatusChipsCompact(ui, go)
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn)
+                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showQuickRefSheet = true })
                 }
             }
             if ((mode == LayoutMode.Medium || mode == LayoutMode.Expanded) && !performance) {
@@ -378,7 +384,7 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     Rec(ui, panel.harbor)
                     Spacer(Modifier.width(6.dp))
                     StatusChips(ui, go)
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn)
+                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showQuickRefSheet = true })
                 }
             }
             CompositionLocalProvider(LocalMidiLearn provides learnOverlay) {
@@ -391,7 +397,7 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                             darkMode = darkScreenMode,
                             onSelectPage = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                         )
-                        LayoutMode.CompactLandscape -> CompactLandscapePanel(panel, ui, go, performance, setPerformance, openColors, enterMidiLearn)
+                        LayoutMode.CompactLandscape -> CompactLandscapePanel(panel, ui, go, performance, setPerformance, openColors, enterMidiLearn) { showQuickRefSheet = true }
                         LayoutMode.Medium -> MediumPanel(panel, ui, go)
                         LayoutMode.Expanded -> ExpandedPanel(panel, ui)
                     }
@@ -447,6 +453,27 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     TextButton(onClick = { showColorsSheet = false }) { Text("Done") }
                 }
                 PanelAppearanceControls(app.settings, showPreview = false)
+            }
+        }
+    }
+
+    if (showQuickRefSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val entryId = ui.docked?.entry?.id ?: ui.docked?.pkg?.catalogId
+        val ref = remember(entryId) { FirmwareNotes.quickRefOrGeneral(entryId) }
+        ModalBottomSheet(onDismissRequest = { showQuickRefSheet = false }, sheetState = sheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${ui.shortName} · Quick reference", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showQuickRefSheet = false }) { Text("Done") }
+                }
+                FirmwareQuickRefBody(ref)
             }
         }
     }
@@ -778,6 +805,7 @@ private fun CompactLandscapePanel(
     setPerformance: (Boolean) -> Unit,
     onPanelColors: () -> Unit,
     onMidiLearn: () -> Unit,
+    onQuickRef: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().systemGestureExclusion()) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -814,7 +842,7 @@ private fun CompactLandscapePanel(
                             if (!ui.recording) CompactClockLabel(ui.statusFlow) { go(Screen.Audio) }
                             Spacer(Modifier.weight(1f))
                             Rec(ui, p.harbor)
-                            OverflowMenu(go, { setPerformance(true) }, onPanelColors, onMidiLearn)
+                            OverflowMenu(go, { setPerformance(true) }, onPanelColors, onMidiLearn, onQuickRef)
                         }
                     }
                 }
@@ -1073,6 +1101,7 @@ private fun NowDockedCard(ui: UiState, go: (Screen) -> Unit, modifier: Modifier)
             d.entry?.let { Text("${it.author} · ${it.license}", style = MaterialTheme.typography.bodySmall, color = Tokens.dim) }
             d.entry?.about?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis) }
             d.entry?.id?.let { id -> FirmwareNotes.midiHint(id)?.let { Text("MIDI: $it", style = MaterialTheme.typography.bodySmall, color = Tokens.dim) } }
+            CollapsibleQuickRefCard(entryId = d.entry?.id ?: d.pkg.catalogId)
             Text("Clock ${clock.first} MHz" + if (clock.second) " (automatic)" else "", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { go(Screen.Library) }) { Text("Change firmware") }
         }

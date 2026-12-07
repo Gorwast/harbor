@@ -144,4 +144,25 @@ class LibraryStorageTest {
         assertTrue(Recordings.extensionOf("Take 1.aif", "") == "aiff")
         assertTrue(Recordings.extensionOf("Take 2.m4a", "audio/mp4") == "m4a")
     }
+
+    @Test
+    fun catalogResolvesExplicitImageAndCardFields() {
+        val listed = com.markwhite.harbor.data.Catalog.parse(
+            """{"firmwares":[{"id":"alpha","name":"Alpha","package":"https://example.com/a.fwsc"}]}""",
+        )
+        val hub = com.markwhite.harbor.data.Catalog.parseHub(
+            """
+            {"firmwares":[
+              {"id":"alpha","name":"Alpha","pkg":"fw/a.fwsc","image":"img/alpha-shot.png","card":"img/alpha-card.webp"},
+              {"id":"beta","name":"Beta","pkg":"fw/b.fwsc","image":"https://cdn.example.com/beta.jpg"},
+              {"id":"gamma","name":"Gamma","pkg":"fw/c.fwsc"}
+            ]}
+            """.trimIndent(),
+        )
+        val merged = com.markwhite.harbor.data.Catalog.merge(listed, hub).firmwares.associateBy { it.id }
+        assertEquals("https://thefirmwarehub.com/img/alpha-shot.png", merged["alpha"]?.image)
+        assertEquals("https://thefirmwarehub.com/img/alpha-card.webp", merged["alpha"]?.cardImage)
+        assertEquals("https://cdn.example.com/beta.jpg", merged["beta"]?.cardImage)
+        assertEquals("https://thefirmwarehub.com/img/gamma.png", merged["gamma"]?.cardImage)
+    }
 }

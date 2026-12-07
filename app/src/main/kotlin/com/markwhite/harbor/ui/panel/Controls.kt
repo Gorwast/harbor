@@ -97,6 +97,7 @@ data class PanelPrefs(
     val hapticKeys: Boolean = false,
     val holdAssist: Boolean = false,
     val noteNames: Int = 0,
+    val velocityKeys: Boolean = false,
     val smoothLcd: Boolean = false,
     val flat: Boolean = false,
     val finish: Finish = Dark,
@@ -108,6 +109,7 @@ interface PanelInput {
     fun key(id: Int, down: Boolean)
     fun enc(id: Int, clicks: Int)
     fun master(value: Int)
+    fun velocity(us: Int) {}
 }
 
 /** A mappable front-panel target during Play-screen MIDI Learn. */

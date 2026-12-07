@@ -279,6 +279,7 @@ class Harbor(
 
     fun key(id: Int, down: Boolean) = NativeEngine.key(id, down)
     fun enc(enc: Int, clicks: Int) = NativeEngine.enc(enc, clicks)
+    fun velocity(us: Int) = NativeEngine.velocity(us)
 
     fun setMaster(v: Int) {
         val value = v.coerceIn(0, 1023)

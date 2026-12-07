@@ -48,6 +48,8 @@ data class FirmwareEntry(
     val beta: Boolean = false,
     /** a screenshot (the Hub's), any size; it may be missing or broken, so it is only ever a nicety */
     val image: String? = null,
+    /** optional card artwork from catalog.json (preferred for grid/list cards when present) */
+    val card: String? = null,
     /** category tags from the Hub (`synth`, `drums`, `groove`, `chords`, `dev`, `other`, `sampler`) */
     val kinds: List<String> = emptyList(),
     val installs: Int = 0,
@@ -59,6 +61,8 @@ data class FirmwareEntry(
 ) {
     val title: String get() = if (version.isBlank()) name else "$name $version"
     val playable: Boolean get() = `package` != null || byo
+    /** Image URL to show on Library list/grid cards (`card` if provided, otherwise `image`). */
+    val cardImage: String? get() = card ?: image
 }
 
 enum class FirmwareSort(val label: String) {
@@ -125,6 +129,8 @@ data class HubEntry(
     val published: String = "",
     val chip: String? = null,
     val release: String? = null,
+    val image: String? = null,
+    val card: String? = null,
 ) {
     fun parsedKinds(): List<String> = when (kind) {
         is JsonPrimitive -> listOfNotNull(kind.contentOrNull?.lowercase()?.takeIf { it.isNotBlank() })
@@ -132,6 +138,14 @@ data class HubEntry(
         else -> emptyList()
     }
 }
+
+/** Structured quick-reference cheat-sheet for a firmware. */
+data class FirmwareQuickRef(
+    val summary: String,
+    val combos: List<Pair<String, String>> = emptyList(),
+    val knobs: List<Pair<String, String>> = emptyList(),
+    val midi: String? = null,
+)
 
 /** Per-firmware notes the catalog doesn't carry yet (ui-spec GAP-5), from fm1-emu's guide. */
 object FirmwareNotes {
@@ -150,6 +164,91 @@ object FirmwareNotes {
 
     /** MIDI-controller firmwares make no sound of their own (ui-spec M12). */
     fun makesNoSound(id: String): Boolean = id == "ctl"
+
+    /** Quick-reference cheat-sheet for popular firmwares, or null if none is curated yet. */
+    fun quickRef(id: String): FirmwareQuickRef? = when {
+        id in felucca -> FirmwareQuickRef(
+            summary = "4-part groovebox & FM synth. HOME acts as SHIFT on most pages.",
+            combos = listOf(
+                "PLAY / REC" to "Start/stop pattern or arm live step recording",
+                "HOME + SAVE" to "Quick-save current project / pattern to flash",
+                "HOME + FX / ENV / LFO" to "Secondary parameter pages & send levels",
+                "OCT− / OCT+" to "Shift keybed octave or switch active part",
+                "ARP / SEQ" to "Toggle arpeggiator or step sequencer view",
+            ),
+            knobs = listOf(
+                "KNOB 1–4" to "Four live parameters shown along the bottom of the LCD",
+                "SELECT" to "Scroll menus and pick items",
+                "PRESETS / ALGO" to "Browse patches, voices, or synth algorithms",
+                "MASTER" to "Main output level",
+            ),
+            midi = midiHint(id),
+        )
+        id == "mvave" -> FirmwareQuickRef(
+            summary = "Stock M-VAVE FM-1 4-operator FM synth.",
+            combos = listOf(
+                "OCT− / OCT+" to "Transpose keybed down / up by octave",
+                "EDIT" to "Cycle operator & synthesis parameter pages",
+                "FX / SCL / ENV / LFO" to "Jump straight to effects, scale, envelope, or LFO",
+                "GLO" to "Global settings (MIDI channel, tuning, brightness)",
+                "SAVE" to "Write current patch to user memory",
+            ),
+            knobs = listOf(
+                "KNOB 1–4" to "Adjust the four parameters on the current LCD page",
+                "PRESETS" to "Step through factory & user patches",
+                "ALGORITHM" to "Change FM operator routing (algorithms)",
+                "SELECT" to "Navigate lists and confirm values",
+            ),
+            midi = midiHint(id),
+        )
+        id == "x0x" -> FirmwareQuickRef(
+            summary = "Step-sequenced drum & bass groovebox.",
+            combos = listOf(
+                "PLAY" to "Start / stop the step sequencer (press PLAY to hear sound)",
+                "REC" to "Toggle step-edit / live record mode",
+                "Keys (F3..G5)" to "Toggle steps or select instruments/patterns",
+                "SAVE" to "Store pattern to flash",
+            ),
+            knobs = listOf(
+                "KNOB 1–4" to "Voice tone, decay, accent, and filter controls",
+                "SELECT" to "Tempo / pattern selection",
+            ),
+            midi = midiHint(id),
+        )
+        id in noPlainNoteOn -> FirmwareQuickRef(
+            summary = "Sequenced / generative firmware — start playback from the panel.",
+            combos = listOf(
+                "PLAY" to "Start / stop internal playback or sequencer",
+                "EDIT / HOME" to "Switch between performance and edit views",
+                "SAVE" to "Persist state to flash",
+            ),
+            knobs = listOf(
+                "KNOB 1–4" to "Shape active page parameters shown on the LCD",
+                "SELECT / PRESETS" to "Browse scenes, roots, or presets",
+            ),
+            midi = midiHint(id),
+        )
+        else -> null
+    }
+
+    /** Returns the curated quick-reference for [id], or a general FM-1 hardware reference. */
+    fun quickRefOrGeneral(id: String?): FirmwareQuickRef =
+        (id?.let { quickRef(it) }) ?: FirmwareQuickRef(
+            summary = "Standard FM-1 front-panel layout. Each firmware defines its own pages.",
+            combos = listOf(
+                "OCT− / OCT+" to "Usually octave shift (or page/bank switch)",
+                "HOME / EDIT" to "Main performance view and parameter edit pages",
+                "FX / SCL / ENV / LFO" to "Direct jumps to effects, scale, envelope, and LFO",
+                "ARP / SEQ / PLAY / REC" to "Arpeggiator, sequencer, and transport controls",
+                "SAVE" to "Write patch or project to flash (auto-saved by Harbor)",
+            ),
+            knobs = listOf(
+                "KNOB 1–4" to "Endless encoders mapped to the active LCD page",
+                "SELECT / PRESETS / ALGO" to "Menu navigation, patch browser, and algorithm",
+                "MASTER" to "Master output volume pot",
+            ),
+            midi = id?.let { midiHint(it) },
+        )
 }
 
 /**
@@ -238,10 +337,19 @@ class Catalog(private val context: Context) {
             if (!play) c else c.copy(firmwares = c.firmwares.filterNot { PLAY_HIDDEN.containsMatchIn(it.id) || PLAY_HIDDEN.containsMatchIn(it.name) })
 
         /**
-         * Where the Hub keeps a firmware's picture: its own page draws them from here, though its
-         * catalog.json doesn't list them. Most are the firmware's screen; some are a banner or a photo.
+         * Where the Hub keeps a firmware's picture: prefers explicit `image`/`card` fields from
+         * `catalog.json` (relative to the Hub or full URLs), falling back to `img/<id>.png`.
          */
         fun hubImage(hubId: String): String = HUB + "img/" + hubId + ".png"
+
+        fun resolveHubUrl(path: String?): String? {
+            val p = path?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            return when {
+                p.startsWith("http://") || p.startsWith("https://") -> p
+                p.startsWith("/") -> HUB.trimEnd('/') + p
+                else -> HUB + p
+            }
+        }
 
         /** fm1-emu's ids for firmwares the hub knows by another name. */
         private val HUB_ALIASES = mapOf("quest" to "fm1quest")
@@ -261,8 +369,15 @@ class Catalog(private val context: Context) {
             val linked = HashSet<String>()
             val entries = listed.firmwares.map { e ->
                 val h = (e.hub ?: HUB_ALIASES[e.id] ?: e.id).let(byId::get)
-                if (h == null || e.byo || !usable(h)) return@map e
+                if (h == null || e.byo || !usable(h)) {
+                    return@map e.copy(
+                        image = resolveHubUrl(e.image) ?: e.image,
+                        card = resolveHubUrl(e.card) ?: e.card,
+                    )
+                }
                 linked += h.id
+                val img = resolveHubUrl(h.image) ?: resolveHubUrl(e.image) ?: resolveHubUrl(h.card) ?: hubImage(h.id)
+                val crd = resolveHubUrl(h.card) ?: resolveHubUrl(e.card) ?: resolveHubUrl(h.image) ?: img
                 e.copy(
                     version = h.version.ifBlank { e.version },
                     `package` = HUB + h.pkg,
@@ -270,7 +385,8 @@ class Catalog(private val context: Context) {
                     listedPackage = e.`package`,
                     hub = h.id,
                     beta = h.beta,
-                    image = hubImage(h.id),
+                    image = img,
+                    card = crd,
                     kinds = h.parsedKinds(),
                     installs = h.installs,
                     stars = h.stars,
@@ -282,10 +398,12 @@ class Catalog(private val context: Context) {
             }
             val listedIds = listed.firmwares.map { it.id }.toSet()
             val extra = hub.firmwares.filter { usable(it) && it.id !in linked && it.id !in listedIds }.map { h ->
+                val img = resolveHubUrl(h.image) ?: resolveHubUrl(h.card) ?: hubImage(h.id)
+                val crd = resolveHubUrl(h.card) ?: resolveHubUrl(h.image) ?: img
                 FirmwareEntry(
                     id = h.id, name = h.name.ifBlank { h.id }, version = h.version, author = h.author, about = h.what,
                     repo = h.source ?: h.repo?.let { "https://github.com/$it" }, `package` = HUB + h.pkg, hub = h.id,
-                    sha256 = h.sha256, hubOnly = true, beta = h.beta, image = hubImage(h.id),
+                    sha256 = h.sha256, hubOnly = true, beta = h.beta, image = img, card = crd,
                     kinds = h.parsedKinds(), installs = h.installs, stars = h.stars,
                     added = h.added, updated = h.published.ifBlank { h.date }, chip = h.chip, release = h.release,
                 )
