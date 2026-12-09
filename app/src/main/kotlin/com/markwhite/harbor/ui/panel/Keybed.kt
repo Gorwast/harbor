@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.markwhite.harbor.data.MidiOutMode
 import com.markwhite.harbor.ui.theme.Tokens
 
 /**
@@ -115,19 +116,31 @@ fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: Pan
     fun hold(n: Int, down: Boolean, level: Float = 0.8f) {
         val before = holds[n]
         holds[n] = (before + if (down) 1 else -1).coerceAtLeast(0)
+        val midiNote = 53 + n // F3..G5
+        val sendEmu = p.midiOutMode != MidiOutMode.HardwareOnly
+        val sendHw = p.midiOutMode == MidiOutMode.DualLayered || p.midiOutMode == MidiOutMode.HardwareOnly
         if (before == 0 && holds[n] == 1) {
             pressed[n] = true
             pressVel[n] = level
-            if (p.velocityKeys) {
-                // Top (0.0) = soft (~90 ms contact transit), bottom (1.0) = loud (~5 ms).
-                val us = (90_000f - level.coerceIn(0f, 1f) * 85_000f).toInt().coerceIn(4_000, 100_000)
-                inp.velocity(us)
+            val vel = if (p.velocityKeys) (15f + Math.pow(level.coerceIn(0f, 1f).toDouble(), 1.15).toFloat() * 112f).toInt().coerceIn(1, 127) else 100
+            if (sendEmu) {
+                if (p.velocityKeys) {
+                    inp.touchVelocityKey(n, true, level)
+                } else {
+                    inp.key(Fm1Panel.FIRST_KEY_ID + n, true)
+                }
             }
-            inp.key(Fm1Panel.FIRST_KEY_ID + n, true)
+            if (sendHw) {
+                inp.noteOut(midiNote, true, vel)
+            }
             if (p.hapticKeys) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         } else if (before > 0 && holds[n] == 0) {
             pressed[n] = false
-            inp.key(Fm1Panel.FIRST_KEY_ID + n, false)
+            if (sendEmu) {
+                if (p.velocityKeys) inp.touchVelocityKey(n, false, 0f)
+                else inp.key(Fm1Panel.FIRST_KEY_ID + n, false)
+            }
+            if (sendHw) inp.noteOut(midiNote, false, 0)
         }
     }
 
@@ -137,6 +150,8 @@ fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: Pan
             for (n in 0 until Fm1Panel.KEY_COUNT) if (holds[n] > 0) {
                 holds[n] = 0
                 inp.key(Fm1Panel.FIRST_KEY_ID + n, false)
+                inp.touchVelocityKey(n, false, 0f)
+                inp.noteOut(53 + n, false, 0)
             }
         }
     }

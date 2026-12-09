@@ -1,8 +1,13 @@
 package com.markwhite.harbor.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -48,6 +53,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -74,9 +80,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.markwhite.harbor.HarborApp
+import com.markwhite.harbor.data.RecordSource
 import com.markwhite.harbor.data.RecordingItem
 import com.markwhite.harbor.data.RecordingSort
 import com.markwhite.harbor.data.Recordings
+import com.markwhite.harbor.data.SamplePrep
+import com.markwhite.harbor.data.SamplePrepOptions
 import com.markwhite.harbor.data.Waveform
 import com.markwhite.harbor.engine.RecordingPlayback
 import com.markwhite.harbor.engine.RecordingPlayer
@@ -108,6 +117,15 @@ fun RecordingsTab(
         onDispose { player.release() }
     }
     val playback by player.state.collectAsState()
+    val studioState by app.studio.state.collectAsState()
+    var message by remember { mutableStateOf<String?>(null) }
+    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            app.studio.start(RecordSource.Hardware)
+        } else {
+            message = "Microphone / USB audio permission is needed to record external hardware."
+        }
+    }
 
     var allItems by remember { mutableStateOf<List<RecordingItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -118,9 +136,10 @@ fun RecordingsTab(
     var renaming by remember { mutableStateOf<RecordingItem?>(null) }
     var deleting by remember { mutableStateOf<List<RecordingItem>?>(null) }
     var converting by remember { mutableStateOf<List<RecordingItem>?>(null) }
+    var prepping by remember { mutableStateOf<RecordingItem?>(null) }
+    var prepBusy by remember { mutableStateOf(false) }
     var convertBusy by remember { mutableStateOf(false) }
     var convertDone by remember { mutableIntStateOf(0) }
-    var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(recVersion) {
         loading = allItems.isEmpty()
@@ -189,6 +208,50 @@ fun RecordingsTab(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f),
         ) {
+            item {
+                val hwRecording = studioState.active && (studioState.source == RecordSource.Hardware || studioState.source == RecordSource.StudioBoth)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Tokens.card),
+                    border = BorderStroke(1.dp, if (hwRecording) Tokens.rec.copy(alpha = 0.7f) else Tokens.line.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Hardware audio capture", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                when {
+                                    studioState.mixing -> "Mixing Studio Session stems…"
+                                    hwRecording -> "Recording ${formatDurationMs(studioState.elapsedMs)} · ${studioState.hwInputLabel}"
+                                    else -> studioState.error ?: "Record a physical FM-1 via USB audio / line-in (also available directly on Play)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (studioState.error != null) Tokens.error else Tokens.dim,
+                            )
+                        }
+                        if (hwRecording) {
+                            FilledTonalButton(onClick = { app.studio.stop() }) {
+                                Text("Stop", color = Tokens.rec)
+                            }
+                        } else {
+                            OutlinedButton(
+                                enabled = !studioState.active && !studioState.mixing,
+                                onClick = {
+                                    val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) app.studio.start(RecordSource.Hardware)
+                                    else audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                            ) {
+                                Text("Capture")
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -294,6 +357,7 @@ fun RecordingsTab(
                         onRename = { renaming = item },
                         onShare = { shareRecordings(context, listOf(item)) },
                         onConvert = { converting = listOf(item) },
+                        onPrep = { prepping = item },
                         onDelete = { deleting = listOf(item) },
                     )
                 }
@@ -429,6 +493,142 @@ fun RecordingsTab(
         )
     }
 
+    prepping?.let { item ->
+        var startFrac by remember(item.id) { mutableStateOf(0f) }
+        var endFrac by remember(item.id) { mutableStateOf(1f) }
+        var normalize by remember(item.id) { mutableStateOf(true) }
+        var mono by remember(item.id) { mutableStateOf(true) }
+        var rate by remember(item.id) { mutableIntStateOf(22_050) }
+        var prepWave by remember(item.id) { mutableStateOf<FloatArray?>(null) }
+        LaunchedEffect(item.id) {
+            prepWave = Waveform.extract(context, item.uri, item.ext, buckets = 96)
+        }
+        val totalMs = item.durationMs.coerceAtLeast(1L)
+        val startMs = (totalMs * startFrac).toLong()
+        val endMs = (totalMs * endFrac).toLong()
+        val keptSec = ((endMs - startMs).coerceAtLeast(0L)) / 1000.0
+        AlertDialog(
+            onDismissRequest = { if (!prepBusy) prepping = null },
+            title = { Text("Prep sample for FM-1") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Drag the trim range across the waveform of “${item.title}”.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tokens.dim,
+                    )
+                    // Visual waveform with shaded kept window and cut markers.
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Tokens.bar)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val peaks = prepWave
+                        if (peaks == null) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val n = peaks.size
+                                val sx = size.width * startFrac
+                                val ex = size.width * endFrac
+                                // Shaded kept region
+                                drawRect(
+                                    color = Tokens.amber.copy(alpha = 0.12f),
+                                    topLeft = Offset(sx, 0f),
+                                    size = Size((ex - sx).coerceAtLeast(1f), size.height),
+                                )
+                                // Waveform bars
+                                if (n > 0) {
+                                    val step = size.width / n
+                                    val barW = (step * 0.64f).coerceAtLeast(1.5f)
+                                    val midY = size.height / 2f
+                                    for (i in 0 until n) {
+                                        val frac = (i + 0.5f) / n
+                                        val inside = frac in startFrac..endFrac
+                                        val barH = (peaks[i] * size.height * 0.92f).coerceAtLeast(3f)
+                                        val x = i * step + (step - barW) / 2f
+                                        drawRoundRect(
+                                            color = if (inside) Tokens.amber else Tokens.line.copy(alpha = 0.45f),
+                                            topLeft = Offset(x, midY - barH / 2f),
+                                            size = Size(barW, barH),
+                                            cornerRadius = CornerRadius(barW / 2f),
+                                        )
+                                    }
+                                }
+                                // Crisp vertical cut lines at Start and End
+                                val lineW = 2.dp.toPx()
+                                drawRect(Tokens.amberHi, Offset(sx - lineW / 2f, 0f), Size(lineW, size.height))
+                                drawRect(Tokens.amberHi, Offset(ex - lineW / 2f, 0f), Size(lineW, size.height))
+                            }
+                        }
+                    }
+                    RangeSlider(
+                        value = startFrac..endFrac,
+                        onValueChange = { range ->
+                            val s = range.start.coerceIn(0f, 0.95f)
+                            val e = range.endInclusive.coerceIn(s + 0.03f, 1f)
+                            startFrac = s
+                            endFrac = e
+                        },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Tokens.amberHi,
+                            activeTrackColor = Tokens.amber,
+                            inactiveTrackColor = Tokens.line,
+                        ),
+                    )
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(formatPreciseMs(startMs), style = Mono, color = Tokens.amberHi)
+                        Spacer(Modifier.weight(1f))
+                        Text("%.1fs kept".format(keptSec), style = Mono, color = Tokens.dim)
+                        Spacer(Modifier.weight(1f))
+                        Text(formatPreciseMs(endMs), style = Mono, color = Tokens.amberHi)
+                    }
+                    Choice(
+                        "Sample rate",
+                        listOf(44_100 to "44.1 kHz", 22_050 to "22 kHz", 16_000 to "16 kHz"),
+                        rate,
+                    ) { rate = it }
+                    SwitchRow("Peak normalize (−0.5 dB)", normalize) { normalize = it }
+                    SwitchRow("Downmix to mono", mono) { mono = it }
+                    if (prepBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !prepBusy,
+                    onClick = {
+                        prepBusy = true
+                        scope.launch {
+                            val res = SamplePrep.process(
+                                context,
+                                app.recordings,
+                                item,
+                                SamplePrepOptions(
+                                    startFrac = startFrac,
+                                    endFrac = endFrac,
+                                    normalize = normalize,
+                                    targetSampleRate = rate,
+                                    mono = mono,
+                                ),
+                            )
+                            prepBusy = false
+                            prepping = null
+                            res.onFailure { message = it.message ?: "Sample prep failed." }
+                        }
+                    },
+                ) { Text("Export WAV") }
+            },
+            dismissButton = {
+                if (!prepBusy) TextButton(onClick = { prepping = null }) { Text("Cancel") }
+            },
+        )
+    }
+
     message?.let { msg ->
         AlertDialog(
             onDismissRequest = { message = null },
@@ -544,6 +744,7 @@ private fun RecordingCard(
     onRename: () -> Unit,
     onShare: () -> Unit,
     onConvert: () -> Unit,
+    onPrep: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -617,6 +818,7 @@ private fun RecordingCard(
                         DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; onRename() })
                         DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; onShare() })
                         if (item.isWav) {
+                            DropdownMenuItem(text = { Text("Prep for FM-1 sampler…") }, onClick = { menu = false; onPrep() })
                             DropdownMenuItem(text = { Text("Compress to M4A…") }, onClick = { menu = false; onConvert() })
                         }
                         DropdownMenuItem(
@@ -662,6 +864,13 @@ fun shareRecordings(context: Context, items: List<RecordingItem>) {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(Intent.createChooser(send, null)) }
     }
+}
+
+private fun formatPreciseMs(ms: Long): String {
+    val tenths = (ms.coerceAtLeast(0L) / 100L) % 10L
+    val s = (ms.coerceAtLeast(0L) / 1000L) % 60L
+    val m = ms.coerceAtLeast(0L) / 60_000L
+    return "%d:%02d.%d".format(m, s, tenths)
 }
 
 fun formatDurationMs(ms: Long): String {

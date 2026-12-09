@@ -111,9 +111,10 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     val buffer by s.bufferMode.collectAsState()
     val clients by HarborMidiService.clients.collectAsState()
     val recording by harbor.recording.collectAsState()
+    val studioRec by app.studio.state.collectAsState()
     val connected = sources.filter { it.enabled && it.connected }
     val ui = UiState(phase, docked, harbor.status, save, activity, connected.size + clients, connected.map { it.name } + List(clients) { "An app on this phone" },
-        usbHint, buffer, recording != null, ::go)
+        usbHint, buffer, recording != null || studioRec.active, ::go)
 
     val finishId by s.finish.collectAsState()
     val caseColorArgb by s.caseColor.collectAsState()
@@ -130,6 +131,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
         holdAssist = s.holdAssist.collectAsState().value,
         noteNames = s.noteNames.collectAsState().value,
         velocityKeys = s.velocityKeys.collectAsState().value,
+        midiOutMode = s.midiOutMode.collectAsState().value,
         smoothLcd = s.smoothLcd.collectAsState().value,
         flat = s.flatPanel.collectAsState().value,
         finish = com.markwhite.harbor.ui.panel.finishOf(finishId)
@@ -142,7 +144,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     val master by harbor.master.collectAsState()
     val keybed by s.keybedMode.collectAsState()
     // kept across recompositions so the panel's controls can skip when nothing they show changed
-    val panel = remember(harbor, prefs, leds, master, keybed) { PanelState(harbor, prefs, leds, master, keybed) }
+    val panel = remember(harbor, prefs, leds, master, keybed, app.midi) { PanelState(harbor, prefs, leds, master, keybed, app.midi) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }

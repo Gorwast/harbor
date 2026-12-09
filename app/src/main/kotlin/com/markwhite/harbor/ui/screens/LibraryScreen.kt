@@ -205,6 +205,9 @@ fun LibraryScreen(
         }
     }
 
+    val fm1Hardware by app.midi.fm1Connected.collectAsState()
+    var showCompanion by remember { mutableStateOf(false) }
+
     val catalogList = remember(catalog.firmwares, installed, query, category, sort, onlyKept) {
         val base = Catalog.filterAndSort(catalog.firmwares, query, category, sort)
         if (!onlyKept) base else {
@@ -242,6 +245,9 @@ fun LibraryScreen(
             },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
+                fm1Hardware?.let { name ->
+                    Fm1ConnectedPill(name, onClick = { showCompanion = true }, modifier = Modifier.padding(end = 4.dp))
+                }
                 if (tab == LibraryTab.OnDevice || tab == LibraryTab.Catalog) {
                     IconButton(onClick = {
                         app.settings.setLibraryViewMode(
@@ -831,6 +837,19 @@ fun LibraryScreen(
         )
     }
 
+    if (showCompanion) {
+        ModalBottomSheet(onDismissRequest = { showCompanion = false }) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
+                Fm1CompanionSheetContent(
+                    app = app,
+                    onOpenRecordings = { tab = LibraryTab.Recordings },
+                    onOpenMidi = { ui.go(Screen.Midi) },
+                    onClose = { showCompanion = false },
+                )
+            }
+        }
+    }
+
     error?.let { msg ->
         AlertDialog(
             onDismissRequest = { error = null },
@@ -1323,7 +1342,6 @@ fun FirmwareDetails(
             )
         }
         Text(e.about)
-        CollapsibleQuickRefCard(entryId = e.id)
         FirmwareNotes.midiHint(e.id)?.let { Text("MIDI: $it", style = MaterialTheme.typography.bodySmall) }
         if (FirmwareNotes.makesNoSound(e.id)) {
             Text("${e.name} is a MIDI controller: it makes no sound of its own in Harbor.", style = MaterialTheme.typography.bodySmall)

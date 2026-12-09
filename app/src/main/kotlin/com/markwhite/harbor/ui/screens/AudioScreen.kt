@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.markwhite.harbor.HarborApp
 import com.markwhite.harbor.data.BufferMode
+import com.markwhite.harbor.data.RecordSource
 import com.markwhite.harbor.data.RecordingFormat
 import com.markwhite.harbor.engine.EngineStatus
 import com.markwhite.harbor.engine.NativeEngine
@@ -52,6 +53,8 @@ fun AudioScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
     val buffer by app.settings.bufferMode.collectAsState()
     val primeCores by app.settings.primeCores.collectAsState()
     val recFormat by app.settings.recordingFormat.collectAsState()
+    val recSource by app.settings.recordSource.collectAsState()
+    val autoSyncClock by app.settings.autoSyncClockOnRecord.collectAsState()
     val m4aBitrate by app.settings.m4aBitrateKbps.collectAsState()
     val background by app.settings.keepPlayingInBackground.collectAsState()
     val screenOn by app.settings.keepScreenOn.collectAsState()
@@ -66,7 +69,7 @@ fun AudioScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
         }
     }
 
-    SubScreen("Audio & performance", onBack) {
+    SubScreen("Audio & Recording", onBack) {
         Section("Output") {
             Text(routeName(context, s.deviceId), style = MaterialTheme.typography.titleMedium)
             Text("${s.sampleRate} Hz · ${s.bufferFrames} frames" + (if (s.exclusive) " · exclusive" else "") + " · about ${s.latencyMs.toInt()} ms to the speaker",
@@ -85,6 +88,21 @@ fun AudioScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
         }
 
         Section("Recording") {
+            Choice(
+                "Default source",
+                listOf(
+                    RecordSource.Emulated to "Emulated",
+                    RecordSource.Hardware to "FM-1 HW",
+                    RecordSource.StudioBoth to "Both (Mix)",
+                ),
+                recSource,
+            ) { app.settings.setRecordSource(it) }
+            SwitchRow(
+                "Auto-sync MIDI Clock with Record",
+                autoSyncClock,
+                "Starts & stops 24 PPQN Clock + Transport automatically with recording",
+                app.settings::setAutoSyncClockOnRecord,
+            )
             Choice(
                 "Format",
                 RecordingFormat.entries.map { it to it.label },

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.markwhite.harbor.HarborApp
 import com.markwhite.harbor.data.FirmwareNotes
+import com.markwhite.harbor.data.MidiOutMode
 import com.markwhite.harbor.midi.DeviceMapping
 import com.markwhite.harbor.midi.HarborMidiService
 import com.markwhite.harbor.midi.KnobBinding
@@ -91,6 +92,12 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
     val visible by app.settings.visibleToApps.collectAsState()
     val background by app.settings.keepPlayingInBackground.collectAsState()
     val autoEnable by app.settings.autoEnableMidi.collectAsState()
+    val fm1Name by midi.fm1Connected.collectAsState()
+    val pinnedFm1Key by app.settings.fm1DeviceKey.collectAsState()
+    val outMode by app.settings.midiOutMode.collectAsState()
+    val outCh by app.settings.midiOutChannel.collectAsState()
+    val clockRunning by midi.clockRunning.collectAsState()
+    val bpm by app.settings.midiClockBpm.collectAsState()
     var hintDismissed by remember { mutableStateOf(false) }
     var usbGuide by remember { mutableStateOf(false) }
     var scan by remember { mutableStateOf(false) }
@@ -99,7 +106,7 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
     // the activity dots: refresh the sources' last-message times a few times a second
     LaunchedEffect(Unit) { while (true) { midi.publish(); now = System.nanoTime(); delay(120) } }
 
-    SubScreen("MIDI", onBack) {
+    SubScreen("MIDI & Hardware", onBack) {
         if (usbHint && !hintDismissed) {
             InfoCard {
                 Text("ⓘ Connected to a computer by USB", style = MaterialTheme.typography.titleSmall)
@@ -114,7 +121,7 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
         Section("Play from: the FM-1's MIDI IN") {
             sources.forEachIndexed { i, s ->
                 if (i > 0) HorizontalDivider(color = Tokens.line.copy(alpha = 0.6f))
-                SourceRow(midi, s, now) { mappingSourceKey = s.key }
+                SourceRow(midi, s, now, pinnedFm1Key == s.key) { mappingSourceKey = s.key }
             }
             if (sources.isEmpty()) {
                 Text("Nothing connected", style = MaterialTheme.typography.titleSmall)
@@ -126,6 +133,54 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { scan = true }) { Text("Pair Bluetooth…") }
             OutlinedButton(onClick = { midi.panic() }) { Text("All notes off") }
+        }
+
+        Section("MIDI Out, Dual Mode & Clock") {
+            Text(
+                fm1Name?.let { "FM-1 hardware detected: $it (auto-mapped with FM-1 preset)" }
+                    ?: "Drive a physical FM-1 over USB-C OTG or BLE MIDI from Harbor's touch keybed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (fm1Name != null) Tokens.green else Tokens.dim,
+            )
+            Choice(
+                "Keybed routing",
+                MidiOutMode.entries.map { it to it.shortLabel },
+                outMode,
+                app.settings::setMidiOutMode,
+            )
+            Text(
+                when (outMode) {
+                    MidiOutMode.EmulatedOnly -> "Touch keybed plays Harbor; external MIDI plays Harbor."
+                    MidiOutMode.DualLayered -> "Touch keybed plays Harbor and your physical FM-1 simultaneously."
+                    MidiOutMode.HardwareOnly -> "Touch keybed drives your physical FM-1 only."
+                    MidiOutMode.Independent -> "Isolated: neither device sends MIDI notes to the other (MIDI Clock still works)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Tokens.dim,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("MIDI Out channel", style = MaterialTheme.typography.bodySmall, color = Tokens.dim, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { app.settings.setMidiOutChannel((outCh - 1).coerceAtLeast(0)) }) { Text("−") }
+                Text("Ch ${outCh + 1}", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(onClick = { app.settings.setMidiOutChannel((outCh + 1).coerceAtMost(15)) }) { Text("+") }
+            }
+            HorizontalDivider(color = Tokens.line.copy(alpha = 0.6f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("MIDI Clock & Transport (24 PPQN)", style = MaterialTheme.typography.bodySmall, color = Tokens.dim, modifier = Modifier.weight(1f))
+                Text("$bpm BPM", style = MaterialTheme.typography.titleSmall)
+            }
+            Slider(
+                value = bpm.toFloat(),
+                onValueChange = { midi.setClockBpm(it.toInt()) },
+                valueRange = 40f..240f,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (clockRunning) {
+                    FilledTonalButton(onClick = { midi.stopClock() }) { Text("Stop Clock") }
+                } else {
+                    FilledTonalButton(onClick = { midi.startClock(bpm) }) { Text("Start Clock & Sync") }
+                }
+            }
         }
 
         Section("Harbor as a MIDI device") {
@@ -163,7 +218,7 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun SourceRow(midi: MidiHub, s: MidiSource, now: Long, onConfigure: () -> Unit) {
+private fun SourceRow(midi: MidiHub, s: MidiSource, now: Long, pinnedAsFm1: Boolean, onConfigure: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val lit = s.lastActivity != 0L && now - s.lastActivity < 150_000_000
     val mapped = s.mapping.mappedCount
@@ -194,6 +249,14 @@ private fun SourceRow(midi: MidiHub, s: MidiSource, now: Long, onConfigure: () -
             }
             TextButton(onClick = onConfigure) {
                 Text("Controls: " + if (mapped == 0) "configure…" else "$mapped mapped")
+            }
+            if (s.kind == SourceKind.Usb || s.kind == SourceKind.Bluetooth) {
+                TextButton(onClick = { midi.setPinnedFm1(s, !pinnedAsFm1) }) {
+                    Text(
+                        if (pinnedAsFm1) "✓ FM-1 hardware" else "Set as FM-1",
+                        color = if (pinnedAsFm1) Tokens.green else Tokens.dim,
+                    )
+                }
             }
         }
     }

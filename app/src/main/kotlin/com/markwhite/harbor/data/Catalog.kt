@@ -139,14 +139,6 @@ data class HubEntry(
     }
 }
 
-/** Structured quick-reference cheat-sheet for a firmware. */
-data class FirmwareQuickRef(
-    val summary: String,
-    val combos: List<Pair<String, String>> = emptyList(),
-    val knobs: List<Pair<String, String>> = emptyList(),
-    val midi: String? = null,
-)
-
 /** Per-firmware notes the catalog doesn't carry yet (ui-spec GAP-5), from fm1-emu's guide. */
 object FirmwareNotes {
     private val felucca = setOf("felucca", "felucca-salt", "felucca8", "ghoulbox", "melodee", "rainbow", "noizdemons", "waveloop", "hortator")
@@ -164,91 +156,6 @@ object FirmwareNotes {
 
     /** MIDI-controller firmwares make no sound of their own (ui-spec M12). */
     fun makesNoSound(id: String): Boolean = id == "ctl"
-
-    /** Quick-reference cheat-sheet for popular firmwares, or null if none is curated yet. */
-    fun quickRef(id: String): FirmwareQuickRef? = when {
-        id in felucca -> FirmwareQuickRef(
-            summary = "4-part groovebox & FM synth. HOME acts as SHIFT on most pages.",
-            combos = listOf(
-                "PLAY / REC" to "Start/stop pattern or arm live step recording",
-                "HOME + SAVE" to "Quick-save current project / pattern to flash",
-                "HOME + FX / ENV / LFO" to "Secondary parameter pages & send levels",
-                "OCT− / OCT+" to "Shift keybed octave or switch active part",
-                "ARP / SEQ" to "Toggle arpeggiator or step sequencer view",
-            ),
-            knobs = listOf(
-                "KNOB 1–4" to "Four live parameters shown along the bottom of the LCD",
-                "SELECT" to "Scroll menus and pick items",
-                "PRESETS / ALGO" to "Browse patches, voices, or synth algorithms",
-                "MASTER" to "Main output level",
-            ),
-            midi = midiHint(id),
-        )
-        id == "mvave" -> FirmwareQuickRef(
-            summary = "Stock M-VAVE FM-1 4-operator FM synth.",
-            combos = listOf(
-                "OCT− / OCT+" to "Transpose keybed down / up by octave",
-                "EDIT" to "Cycle operator & synthesis parameter pages",
-                "FX / SCL / ENV / LFO" to "Jump straight to effects, scale, envelope, or LFO",
-                "GLO" to "Global settings (MIDI channel, tuning, brightness)",
-                "SAVE" to "Write current patch to user memory",
-            ),
-            knobs = listOf(
-                "KNOB 1–4" to "Adjust the four parameters on the current LCD page",
-                "PRESETS" to "Step through factory & user patches",
-                "ALGORITHM" to "Change FM operator routing (algorithms)",
-                "SELECT" to "Navigate lists and confirm values",
-            ),
-            midi = midiHint(id),
-        )
-        id == "x0x" -> FirmwareQuickRef(
-            summary = "Step-sequenced drum & bass groovebox.",
-            combos = listOf(
-                "PLAY" to "Start / stop the step sequencer (press PLAY to hear sound)",
-                "REC" to "Toggle step-edit / live record mode",
-                "Keys (F3..G5)" to "Toggle steps or select instruments/patterns",
-                "SAVE" to "Store pattern to flash",
-            ),
-            knobs = listOf(
-                "KNOB 1–4" to "Voice tone, decay, accent, and filter controls",
-                "SELECT" to "Tempo / pattern selection",
-            ),
-            midi = midiHint(id),
-        )
-        id in noPlainNoteOn -> FirmwareQuickRef(
-            summary = "Sequenced / generative firmware — start playback from the panel.",
-            combos = listOf(
-                "PLAY" to "Start / stop internal playback or sequencer",
-                "EDIT / HOME" to "Switch between performance and edit views",
-                "SAVE" to "Persist state to flash",
-            ),
-            knobs = listOf(
-                "KNOB 1–4" to "Shape active page parameters shown on the LCD",
-                "SELECT / PRESETS" to "Browse scenes, roots, or presets",
-            ),
-            midi = midiHint(id),
-        )
-        else -> null
-    }
-
-    /** Returns the curated quick-reference for [id], or a general FM-1 hardware reference. */
-    fun quickRefOrGeneral(id: String?): FirmwareQuickRef =
-        (id?.let { quickRef(it) }) ?: FirmwareQuickRef(
-            summary = "Standard FM-1 front-panel layout. Each firmware defines its own pages.",
-            combos = listOf(
-                "OCT− / OCT+" to "Usually octave shift (or page/bank switch)",
-                "HOME / EDIT" to "Main performance view and parameter edit pages",
-                "FX / SCL / ENV / LFO" to "Direct jumps to effects, scale, envelope, and LFO",
-                "ARP / SEQ / PLAY / REC" to "Arpeggiator, sequencer, and transport controls",
-                "SAVE" to "Write patch or project to flash (auto-saved by Harbor)",
-            ),
-            knobs = listOf(
-                "KNOB 1–4" to "Endless encoders mapped to the active LCD page",
-                "SELECT / PRESETS / ALGO" to "Menu navigation, patch browser, and algorithm",
-                "MASTER" to "Master output volume pot",
-            ),
-            midi = id?.let { midiHint(it) },
-        )
 }
 
 /**

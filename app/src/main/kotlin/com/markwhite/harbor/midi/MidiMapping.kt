@@ -174,10 +174,40 @@ data class DeviceMapping(
             sensitivity = KnobSensitivity.Fine,
         )
 
+        /** Physical M-VAVE FM-1 hardware preset: KNOB 1–4 on CC 16–19, SELECT/PRESETS/ALGO on CC 20–22, MASTER on CC 7. */
+        val FM1_HARDWARE: DeviceMapping = DeviceMapping(
+            knobMode = KnobMode.Absolute,
+            sensitivity = KnobSensitivity.Normal,
+            knobs = mapOf(
+                2 to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 16, channel = -1)),
+                3 to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 17, channel = -1)),
+                4 to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 18, channel = -1)),
+                5 to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 19, channel = -1)),
+                Fm1Panel.SELECT.id to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 20, channel = -1)),
+                Fm1Panel.PRESETS.id to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 21, channel = -1)),
+                Fm1Panel.ALGORITHM.id to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 22, channel = -1)),
+                MASTER_KNOB_ID to KnobBinding(cc = MidiTrigger(TriggerKind.Cc, 7, channel = -1)),
+            ),
+        )
+
+        /** True when a connected MIDI device name or USB VID identifies a physical M-VAVE FM-1 / JieLi synth. */
+        fun isFm1Hardware(name: String, vendorId: Int = -1): Boolean {
+            if (vendorId == 0x4C4A) return true // JieLi Technology SoC (used by M-VAVE FM-1)
+            val lower = name.lowercase()
+            return "fm-1" in lower || "fm1" in lower ||
+                "m-vave" in lower || "mvave" in lower ||
+                "sinco" in lower || "cuvave" in lower ||
+                "jieli" in lower || "ac69" in lower ||
+                "smk-37" in lower || "smk37" in lower ||
+                "fm synth" in lower || "fm-synth" in lower ||
+                "felucca" in lower
+        }
+
         /** Default mapping when a device is connected for the first time with no saved mapping. */
         fun defaultForDevice(name: String): DeviceMapping {
             val lower = name.lowercase()
             return when {
+                isFm1Hardware(name) -> FM1_HARDWARE
                 "launchkey" in lower -> LAUNCHKEY_MINI_MK3
                 "mpk" in lower -> AKAI_MPK_MINI
                 else -> DeviceMapping()

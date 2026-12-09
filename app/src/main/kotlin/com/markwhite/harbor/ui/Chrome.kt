@@ -6,9 +6,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.markwhite.harbor.engine.EngineStatus
 import com.markwhite.harbor.engine.SaveState
 import com.markwhite.harbor.ui.theme.Tokens
@@ -166,18 +169,50 @@ fun HarborRail(current: Dest, go: (Dest) -> Unit) {
 }
 
 /**
- * Record: a red dot in a ring. While recording, a red pill with the time so far and a stop
- * square; tapping it stops. [frames]: frames recorded (44.1 kHz).
+ * Record: a red dot in a ring (long-press switches source between Emulated, Hardware, and Studio Both).
+ * While recording, a red pill with the elapsed time and a stop square; tapping it stops.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RecordButton(recording: Boolean, frames: Long, enabled: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+fun RecordButton(
+    recording: Boolean,
+    frames: Long,
+    enabled: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    sourceBadge: String? = null,
+    elapsedMsOverride: Long? = null,
+) {
     if (!recording) {
-        IconButton(onClick = onStart, enabled = enabled, modifier = Modifier.size(40.dp)) {
+        val shape = RoundedCornerShape(14.dp)
+        Row(
+            Modifier
+                .height(36.dp)
+                .clip(shape)
+                .combinedClickable(
+                    enabled = enabled,
+                    onClickLabel = "Record",
+                    onClick = onStart,
+                    onLongClickLabel = "Choose recording source",
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = if (sourceBadge != null) 8.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
             val ring = if (enabled) Tokens.ink else Tokens.faint
             val dot = if (enabled) Tokens.rec else Tokens.faint
             Canvas(Modifier.size(20.dp).semantics { contentDescription = "Record" }) {
                 drawCircle(ring, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
                 drawCircle(dot, radius = size.minDimension * 0.27f)
+            }
+            if (sourceBadge != null) {
+                Text(
+                    sourceBadge,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (enabled) Tokens.amberHi else Tokens.faint,
+                )
             }
         }
         return
@@ -185,7 +220,7 @@ fun RecordButton(recording: Boolean, frames: Long, enabled: Boolean, onStart: ()
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
         1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "rec dot",
     )
-    val time = recordTime(frames)
+    val time = if (elapsedMsOverride != null) recordTimeMs(elapsedMsOverride) else recordTime(frames)
     val shape = RoundedCornerShape(16.dp)
     Row(
         Modifier
@@ -202,6 +237,9 @@ fun RecordButton(recording: Boolean, frames: Long, enabled: Boolean, onStart: ()
     ) {
         // the dot fades on its own layer: nothing else redraws for it
         Box(Modifier.size(8.dp).graphicsLayer { alpha = pulse }.background(Tokens.rec, CircleShape))
+        if (sourceBadge != null) {
+            Text(sourceBadge, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Tokens.amberHi)
+        }
         Text(time, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = Tokens.ink)
         Box(Modifier.size(9.dp).background(Tokens.ink, RoundedCornerShape(2.dp)))
     }
@@ -210,6 +248,11 @@ fun RecordButton(recording: Boolean, frames: Long, enabled: Boolean, onStart: ()
 /** "0:42", "12:05", "1:02:09" */
 fun recordTime(frames: Long): String {
     val s = frames.coerceAtLeast(0) / 44_100
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+fun recordTimeMs(ms: Long): String {
+    val s = ms.coerceAtLeast(0L) / 1000L
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 

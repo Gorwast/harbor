@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.markwhite.harbor.data.KnobGesture
+import com.markwhite.harbor.data.MidiOutMode
 import com.markwhite.harbor.engine.Harbor
 import com.markwhite.harbor.ui.theme.Silk
 import com.markwhite.harbor.ui.theme.Tokens
@@ -98,6 +99,7 @@ data class PanelPrefs(
     val holdAssist: Boolean = false,
     val noteNames: Int = 0,
     val velocityKeys: Boolean = false,
+    val midiOutMode: MidiOutMode = MidiOutMode.EmulatedOnly,
     val smoothLcd: Boolean = false,
     val flat: Boolean = false,
     val finish: Finish = Dark,
@@ -110,6 +112,8 @@ interface PanelInput {
     fun enc(id: Int, clicks: Int)
     fun master(value: Int)
     fun velocity(us: Int) {}
+    fun touchVelocityKey(semitone: Int, down: Boolean, level: Float) {}
+    fun noteOut(note: Int, down: Boolean, velocity: Int = 100) {}
 }
 
 /** A mappable front-panel target during Play-screen MIDI Learn. */

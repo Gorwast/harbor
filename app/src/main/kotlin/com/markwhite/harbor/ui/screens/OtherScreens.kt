@@ -127,23 +127,31 @@ fun ControlsScreen(app: HarborApp, onBack: () -> Unit) {
 @Composable
 fun SettingsHub(go: (Screen) -> Unit, onBack: () -> Unit) {
     SubScreen("Settings", onBack) {
-        InfoCard {
-            val items = listOf(
-                Triple("MIDI", "Devices, channels, Harbor as a MIDI device", Screen.Midi),
-                Triple("Audio & performance", "Output, buffer, clock, load", Screen.Audio),
-                Triple("Controls & display", "Knobs, keys, haptics, panel finish", Screen.Controls),
+        val groups = listOf(
+            "Instrument & I/O" to listOf(
+                Triple("MIDI & Hardware", "Devices, MIDI Out & Dual mode, Clock, FM-1 preset", Screen.Midi),
+                Triple("Audio & Recording", "Output, buffer, clock, Studio recording source & format", Screen.Audio),
+            ),
+            "Panel & Data" to listOf(
+                Triple("Controls & display", "Knobs, keys, velocity, haptics, panel finish", Screen.Controls),
                 Triple("Storage & offline data", "Firmwares, flash saves, recordings, cache", Screen.Storage),
+            ),
+            "Reference" to listOf(
                 Triple("Help", "Playing, saving, known limits", Screen.Help),
                 Triple("About & licences", "fm1-emu, firmware authors, open source", Screen.About),
-            )
-            items.forEachIndexed { i, (label, sub, screen) ->
-                if (i > 0) HorizontalDivider(color = Tokens.line.copy(alpha = 0.6f))
-                Row(Modifier.fillMaxWidth().clickable { go(screen) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(label, style = MaterialTheme.typography.titleMedium)
-                        Text(sub, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+            ),
+        )
+        for ((heading, items) in groups) {
+            Section(heading) {
+                items.forEachIndexed { i, (label, sub, screen) ->
+                    if (i > 0) HorizontalDivider(color = Tokens.line.copy(alpha = 0.6f))
+                    Row(Modifier.fillMaxWidth().clickable { go(screen) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.titleMedium)
+                            Text(sub, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tokens.dim)
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tokens.dim)
                 }
             }
         }

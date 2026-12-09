@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -180,6 +181,7 @@ class Harbor(
         if (started) return
         started = true
         NativeEngine.start(leadFrames(), isLowLatency())
+        NativeEngine.midiOpen(TOUCH_MIDI_SOURCE_ID, -1)
         NativeEngine.setBackground(!onScreen)
         if (settings.primeCores.value) NativeEngine.setPrimeCores(true)
         audio.requestAudioFocus(focus)
@@ -280,6 +282,32 @@ class Harbor(
     fun key(id: Int, down: Boolean) = NativeEngine.key(id, down)
     fun enc(enc: Int, clicks: Int) = NativeEngine.enc(enc, clicks)
     fun velocity(us: Int) = NativeEngine.velocity(us)
+
+    /**
+     * Send a velocity-sensitive note from the touch keybed to the emulated firmware.
+     * SMK-37 reads key contact transit time via [velocity] + [key]; FM-1 firmwares only read
+     * velocity over MIDI Note On/Off, so we inject MIDI directly into the emulated MIDI IN.
+     */
+    fun touchVelocityKey(semitone: Int, down: Boolean, level: Float) {
+        if (_status.value.smk37) {
+            if (down) {
+                val us = (90_000f - level.coerceIn(0f, 1f) * 85_000f).toInt().coerceIn(4_000, 100_000)
+                NativeEngine.velocity(us)
+            }
+            NativeEngine.key(com.markwhite.harbor.ui.panel.Fm1Panel.FIRST_KEY_ID + semitone, down)
+            return
+        }
+        val ch = _docked.value?.entry?.id?.let { com.markwhite.harbor.data.FirmwareNotes.preferredChannel(it) } ?: 0
+        val note = (53 + semitone).coerceIn(0, 127)
+        val msg = if (down) {
+            val curved = Math.pow(level.coerceIn(0f, 1f).toDouble(), 1.15).toFloat()
+            val vel = (15f + curved * 112f).toInt().coerceIn(1, 127)
+            byteArrayOf((0x90 or (ch and 0x0F)).toByte(), note.toByte(), vel.toByte())
+        } else {
+            byteArrayOf((0x80 or (ch and 0x0F)).toByte(), note.toByte(), 0)
+        }
+        NativeEngine.midiData(TOUCH_MIDI_SOURCE_ID, msg, 0, 3, System.nanoTime())
+    }
 
     fun setMaster(v: Int) {
         val value = v.coerceIn(0, 1023)
@@ -481,6 +509,50 @@ class Harbor(
     }
 
     val isRecording: Boolean get() = _recording.value != null
+
+    /** Start a 16-bit 44.1 kHz WAV stem for Studio Session recording (always WAV for exact mixing). */
+    suspend fun startRecordingStem(name: String, artist: String): Uri? = withContext(Dispatchers.IO) {
+        ensureStarted()
+        recordLock.withLock {
+            if (_recording.value != null) return@withLock null
+            val (uri, fd) = try {
+                recordings.create(name, artist, "wav", "audio/x-wav")
+            } catch (e: Exception) {
+                EventLog.w("couldn't start stem recording: ${e.message}")
+                return@withLock null
+            }
+            if (NativeEngine.recordStart(fd.detachFd(), 0)) {
+                EventLog.i("recording stem \"$name\" (WAV 16)")
+                _recording.value = Recording(name, uri)
+                uri
+            } else {
+                recordings.delete(uri)
+                null
+            }
+        }
+    }
+
+    /** Stop a Studio Session WAV stem and return its published [Uri] and frame count. */
+    suspend fun stopRecordingStem(): Pair<Uri, Long>? = withContext(Dispatchers.IO) {
+        recordLock.withLock {
+            val r = _recording.value ?: return@withLock null
+            _recording.value = null
+            val result = NativeEngine.recordStop()
+            val frames = result?.get(0) ?: 0L
+            if (result == null || frames < 44_100 / 10) {
+                recordings.delete(r.uri)
+                null
+            } else {
+                recordings.publish(r.uri)
+                recordings.notifyChanged()
+                r.uri to frames
+            }
+        }
+    }
+
+    internal fun emitEvent(event: HarborEvent) {
+        _events.tryEmit(event)
+    }
 
     /** Finish recordings a killed process left pending (at launch, before any recording). */
     fun recoverRecordings() {
@@ -699,5 +771,6 @@ class Harbor(
 
     companion object {
         private const val TAG = "Harbor"
+        private const val TOUCH_MIDI_SOURCE_ID = 9002
     }
 }

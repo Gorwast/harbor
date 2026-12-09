@@ -10,6 +10,17 @@ import kotlinx.serialization.json.Json
 
 enum class KnobGesture { Vertical, Circular, Both, Horizontal }
 enum class KeybedMode { TwoTiers, SingleRow }
+enum class MidiOutMode(val label: String, val shortLabel: String) {
+    EmulatedOnly("Emulated only", "Emulated"),
+    DualLayered("Dual / Layered", "Dual"),
+    HardwareOnly("Hardware only", "FM-1 Out"),
+    Independent("Independent (No MIDI link)", "Isolated"),
+}
+enum class RecordSource(val label: String, val shortLabel: String) {
+    Emulated("Emulated FM-1", "Emu"),
+    Hardware("Physical FM-1 (USB / Line-in)", "HW"),
+    StudioBoth("Studio Session (Both + Mix)", "2×"),
+}
 enum class LibraryViewMode { List, Grid }
 enum class BufferMode { LowLatency, Stable, Balanced }
 enum class RecordingFormat(val label: String, val ext: String, val mime: String, val nativeCode: Int) {
@@ -191,6 +202,46 @@ class Settings(context: Context) {
     private val _autoEnableMidi = flow { prefs.getBoolean("autoEnableMidi", true) }
     val autoEnableMidi: StateFlow<Boolean> = _autoEnableMidi
     fun setAutoEnableMidi(v: Boolean) { prefs.edit { putBoolean("autoEnableMidi", v) }; _autoEnableMidi.value = v }
+
+    private val _midiOutMode = flow { MidiOutMode.entries.getOrElse(prefs.getInt("midiOutMode", 0)) { MidiOutMode.EmulatedOnly } }
+    val midiOutMode: StateFlow<MidiOutMode> = _midiOutMode
+    fun setMidiOutMode(v: MidiOutMode) { prefs.edit { putInt("midiOutMode", v.ordinal) }; _midiOutMode.value = v }
+
+    /** 0-based MIDI output channel (0..15) for driving external hardware from the touch keybed. */
+    private val _midiOutChannel = flow { prefs.getInt("midiOutChannel", 0).coerceIn(0, 15) }
+    val midiOutChannel: StateFlow<Int> = _midiOutChannel
+    fun setMidiOutChannel(ch: Int) {
+        val clamped = ch.coerceIn(0, 15)
+        prefs.edit { putInt("midiOutChannel", clamped) }
+        _midiOutChannel.value = clamped
+    }
+
+    /** BPM for MIDI Clock & Transport sync (40..240). */
+    private val _midiClockBpm = flow { prefs.getInt("midiClockBpm", 120).coerceIn(40, 240) }
+    val midiClockBpm: StateFlow<Int> = _midiClockBpm
+    fun setMidiClockBpm(bpm: Int) {
+        val clamped = bpm.coerceIn(40, 240)
+        prefs.edit { putInt("midiClockBpm", clamped) }
+        _midiClockBpm.value = clamped
+    }
+
+    /** Active recording source for Play's Record button and the Studio & FM-1 sheet. */
+    private val _recordSource = flow { RecordSource.entries.getOrElse(prefs.getInt("recordSource", 0)) { RecordSource.Emulated } }
+    val recordSource: StateFlow<RecordSource> = _recordSource
+    fun setRecordSource(v: RecordSource) { prefs.edit { putInt("recordSource", v.ordinal) }; _recordSource.value = v }
+
+    /** Start/stop 24 PPQN MIDI Clock & Transport automatically alongside Recording. */
+    private val _autoSyncClockOnRecord = flow { prefs.getBoolean("autoSyncClockOnRecord", false) }
+    val autoSyncClockOnRecord: StateFlow<Boolean> = _autoSyncClockOnRecord
+    fun setAutoSyncClockOnRecord(v: Boolean) { prefs.edit { putBoolean("autoSyncClockOnRecord", v) }; _autoSyncClockOnRecord.value = v }
+
+    /** Optional user-pinned MIDI device key treated as physical FM-1 hardware regardless of USB name. */
+    private val _fm1DeviceKey = flow { prefs.getString("fm1DeviceKey", null) }
+    val fm1DeviceKey: StateFlow<String?> = _fm1DeviceKey
+    fun setFm1DeviceKey(key: String?) {
+        prefs.edit { if (key == null) remove("fm1DeviceKey") else putString("fm1DeviceKey", key) }
+        _fm1DeviceKey.value = key
+    }
 
     var onboarded: Boolean
         get() = prefs.getBoolean("onboarded", false)

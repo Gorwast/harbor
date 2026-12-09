@@ -12,6 +12,7 @@ import com.markwhite.harbor.data.SaveStore
 import com.markwhite.harbor.data.Screenshots
 import com.markwhite.harbor.data.Settings
 import com.markwhite.harbor.engine.Harbor
+import com.markwhite.harbor.engine.StudioRecorder
 import com.markwhite.harbor.midi.HarborMidiService
 import com.markwhite.harbor.midi.MidiHub
 import com.markwhite.harbor.service.PlaybackService
@@ -32,6 +33,8 @@ class HarborApp : Application() {
         private set
     lateinit var midi: MidiHub
         private set
+    lateinit var studio: StudioRecorder
+        private set
     lateinit var screenshots: Screenshots
         private set
 
@@ -50,6 +53,7 @@ class HarborApp : Application() {
         recordings = Recordings(this)
         harbor = Harbor(this, catalog, store, saves, settings, recordings)
         midi = MidiHub(this, settings)
+        studio = StudioRecorder(this, harbor, midi, recordings, settings)
         screenshots = Screenshots(this)
         harbor.recoverRecordings()
         // keep the firmware list current: packages move on the hub as authors release
@@ -71,7 +75,7 @@ class HarborApp : Application() {
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
                 // a recording carries on in the background: leaving the app shouldn't cut the take
-                val keep = settings.keepPlayingInBackground.value || HarborMidiService.clients.value > 0 || harbor.isRecording
+                val keep = settings.keepPlayingInBackground.value || HarborMidiService.clients.value > 0 || harbor.isRecording || studio.isRecording
                 if (harbor.docked.value == null) return
                 if (keep) {
                     PlaybackService.startBackground(this@HarborApp)

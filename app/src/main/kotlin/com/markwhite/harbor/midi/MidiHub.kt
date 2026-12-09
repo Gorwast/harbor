@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
+import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
@@ -22,8 +23,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 enum class SourceKind { Usb, Bluetooth, Computer, App }
+
+/** An external MIDI destination Harbor can drive (USB-C OTG / BLE MIDI / FM-1 hardware). */
+data class MidiOutTarget(
+    val id: Int,
+    val name: String,
+    val kind: SourceKind,
+    val isFm1: Boolean,
+    val connected: Boolean,
+)
 
 /** A MIDI source Harbor can play from (ui-spec §6.5). */
 data class MidiSource(
@@ -57,10 +69,22 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     /** USB connected to a computer but not in MIDI mode: show the "Set USB to MIDI" hint */
     private val _usbHint = MutableStateFlow(false)
     val usbHint: StateFlow<Boolean> = _usbHint
+    /** Non-null with the device name whenever a physical M-VAVE FM-1 is connected over USB/BLE. */
+    private val _fm1Connected = MutableStateFlow<String?>(null)
+    val fm1Connected: StateFlow<String?> = _fm1Connected
+    /** Connected MIDI output targets Harbor can drive (USB-C OTG / BLE MIDI). */
+    private val _outTargets = MutableStateFlow<List<MidiOutTarget>>(emptyList())
+    val outTargets: StateFlow<List<MidiOutTarget>> = _outTargets
+    /** Whether 24 PPQN MIDI Clock & Transport sync is currently running. */
+    private val _clockRunning = MutableStateFlow(false)
+    val clockRunning: StateFlow<Boolean> = _clockRunning
 
     private val infos = ConcurrentHashMap<Int, MidiDeviceInfo>()
     private val open = ConcurrentHashMap<Int, Pair<MidiDevice, List<MidiOutputPort>>>()
+    private val outPorts = ConcurrentHashMap<Int, MidiInputPort>()
     private val activityAt = ConcurrentHashMap<Int, Long>()
+    private val clockExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "HarborMidiClock").apply { isDaemon = true } }
+    private var clockFuture: ScheduledFuture<*>? = null
     private var usbToComputer = false
     private var started = false
 
@@ -124,8 +148,8 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         d.type == MidiDeviceInfo.TYPE_VIRTUAL && BundleCompat.getParcelable(d.properties, "service_info", android.content.pm.ServiceInfo::class.java)?.packageName == context.packageName
 
     private fun added(d: MidiDeviceInfo) {
-        // sources are devices with outputs (what they send, we receive); never our own port
-        if (d.outputPortCount == 0 || isOwn(d)) return
+        // Track any non-self device that can send MIDI to us OR receive MIDI from us.
+        if ((d.outputPortCount == 0 && d.inputPortCount == 0) || isOwn(d)) return
         infos[d.id] = d
         val key = keyOf(d)
         val enabled = settings.midiEnabled(key) ?: settings.autoEnableMidi.value.also { settings.setMidiEnabled(key, it) }
@@ -161,6 +185,8 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         val ports = (0 until d.outputPortCount).mapNotNull { device.openOutputPort(it) }
         val receiver = object : MidiReceiver() {
             override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                // In Independent mode, external MIDI devices do not trigger Harbor's emulated synth.
+                if (settings.midiOutMode.value == com.markwhite.harbor.data.MidiOutMode.Independent) return
                 if (NativeEngine.midiData(source, msg, offset, count, timestamp)) {
                     val now = System.nanoTime()
                     activityAt[source] = now
@@ -169,11 +195,15 @@ class MidiHub(private val context: Context, private val settings: Settings) {
             }
         }
         ports.forEach { it.connect(receiver) }
+        if (d.inputPortCount > 0) {
+            device.openInputPort(0)?.let { outPorts[d.id] = it }
+        }
         open[d.id] = device to ports
         publish()
     }
 
     private fun closeDevice(id: Int) {
+        outPorts.remove(id)?.let { runCatching { it.close() } }
         val (device, ports) = open.remove(id) ?: return
         NativeEngine.midiClose(id) // release what it held: no stuck notes
         ports.forEach { runCatching { it.close() } }
@@ -226,11 +256,111 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         }, handler)
     }
 
-    fun panic() = NativeEngine.panic()
+    fun panic() {
+        NativeEngine.panic()
+        sendAllNotesOff(settings.midiOutChannel.value)
+    }
+
+    // ---------------------------------------------------------- MIDI Out & Clock/Transport
+
+    /** Send raw MIDI bytes to all open external MIDI output ports (e.g. physical FM-1). */
+    fun sendRaw(bytes: ByteArray) {
+        val ts = System.nanoTime()
+        for (port in outPorts.values) {
+            runCatching { port.send(bytes, 0, bytes.size, ts) }
+        }
+    }
+
+    fun sendNoteOn(note: Int, velocity: Int, channel: Int = settings.midiOutChannel.value) {
+        val status = 0x90 or (channel and 0x0F)
+        sendRaw(byteArrayOf(status.toByte(), (note and 0x7F).toByte(), velocity.coerceIn(1, 127).toByte()))
+    }
+
+    fun sendNoteOff(note: Int, channel: Int = settings.midiOutChannel.value) {
+        val status = 0x80 or (channel and 0x0F)
+        sendRaw(byteArrayOf(status.toByte(), (note and 0x7F).toByte(), 0))
+    }
+
+    fun sendAllNotesOff(channel: Int = settings.midiOutChannel.value) {
+        val status = 0xB0 or (channel and 0x0F)
+        sendRaw(byteArrayOf(status.toByte(), 123.toByte(), 0))
+    }
+
+    /** Start 24 PPQN MIDI Clock & Transport (sends MIDI Start 0xFA + periodic 0xF8 ticks). */
+    @Synchronized
+    fun startClock(bpm: Int = settings.midiClockBpm.value) {
+        val clamped = bpm.coerceIn(40, 240)
+        settings.setMidiClockBpm(clamped)
+        clockFuture?.cancel(false)
+        val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
+        val startByte = byteArrayOf(0xFA.toByte())
+        val tickByte = byteArrayOf(0xF8.toByte())
+        sendRaw(startByte)
+        // Also feed clock into Harbor's emulated FM-1 so Dual/Layered mode stays in lockstep.
+        NativeEngine.midiData(CLOCK_SOURCE_ID, startByte, 0, 1, System.nanoTime())
+        clockFuture = clockExec.scheduleAtFixedRate({
+            sendRaw(tickByte)
+            NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
+        }, periodNs, periodNs, TimeUnit.NANOSECONDS)
+        _clockRunning.value = true
+    }
+
+    /** Stop MIDI Clock & Transport (sends MIDI Stop 0xFC). */
+    @Synchronized
+    fun stopClock() {
+        clockFuture?.cancel(false)
+        clockFuture = null
+        if (_clockRunning.value) {
+            val stopByte = byteArrayOf(0xFC.toByte())
+            sendRaw(stopByte)
+            NativeEngine.midiData(CLOCK_SOURCE_ID, stopByte, 0, 1, System.nanoTime())
+        }
+        _clockRunning.value = false
+    }
+
+    @Synchronized
+    fun setClockBpm(bpm: Int) {
+        val clamped = bpm.coerceIn(40, 240)
+        settings.setMidiClockBpm(clamped)
+        if (_clockRunning.value) {
+            clockFuture?.cancel(false)
+            val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
+            val tickByte = byteArrayOf(0xF8.toByte())
+            clockFuture = clockExec.scheduleAtFixedRate({
+                sendRaw(tickByte)
+                NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
+            }, periodNs, periodNs, TimeUnit.NANOSECONDS)
+        }
+    }
+
+    private fun isFm1Device(d: MidiDeviceInfo): Boolean {
+        val key = keyOf(d)
+        if (settings.fm1DeviceKey.value == key) return true
+        val p = d.properties
+        val usb = BundleCompat.getParcelable(p, MidiDeviceInfo.PROPERTY_USB_DEVICE, android.hardware.usb.UsbDevice::class.java)
+        val combined = listOfNotNull(
+            p.getString(MidiDeviceInfo.PROPERTY_NAME),
+            p.getString(MidiDeviceInfo.PROPERTY_MANUFACTURER),
+            p.getString(MidiDeviceInfo.PROPERTY_PRODUCT),
+            usb?.manufacturerName,
+            usb?.productName,
+        ).joinToString(" ")
+        return DeviceMapping.isFm1Hardware(combined, usb?.vendorId ?: -1)
+    }
+
+    /** Manually mark or unmark a connected MIDI device as the user's physical FM-1 hardware. */
+    fun setPinnedFm1(source: MidiSource, pinned: Boolean) {
+        settings.setFm1DeviceKey(if (pinned) source.key else null)
+        if (pinned && source.mapping.mappedCount == 0) {
+            setMapping(source, DeviceMapping.FM1_HARDWARE)
+        }
+        publish()
+    }
 
     /** Re-read activity times into the list (the screen calls this a few times a second). */
     fun publish() {
-        _sources.value = infos.values.sortedBy { it.id }.map { d ->
+        val sorted = infos.values.sortedBy { it.id }
+        _sources.value = sorted.filter { it.outputPortCount > 0 }.map { d ->
             val key = keyOf(d)
             val name = nameOf(d)
             MidiSource(
@@ -240,6 +370,20 @@ class MidiHub(private val context: Context, private val settings: Settings) {
                 mapping = settings.midiMapping(key, name),
             )
         }
+        val targets = sorted.filter { it.inputPortCount > 0 }.map { d ->
+            val name = nameOf(d)
+            MidiOutTarget(
+                id = d.id,
+                name = name,
+                kind = kindOf(d),
+                isFm1 = isFm1Device(d),
+                connected = outPorts.containsKey(d.id),
+            )
+        }
+        _outTargets.value = targets
+        _fm1Connected.value = sorted.firstOrNull { d ->
+            isFm1Device(d) && (open.containsKey(d.id) || outPorts.containsKey(d.id))
+        }?.let { nameOf(it) }
     }
 
     // ---------------------------------------------------------- USB connected to a computer
@@ -263,6 +407,7 @@ class MidiHub(private val context: Context, private val settings: Settings) {
 
     companion object {
         private const val TAG = "MidiHub"
+        private const val CLOCK_SOURCE_ID = 9001
         /** UsbManager's sticky broadcast (hidden constant): extras "connected", "configured", "midi". */
         private const val USB_STATE = "android.hardware.usb.action.USB_STATE"
         val BLE_MIDI_SERVICE: java.util.UUID = java.util.UUID.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700")
