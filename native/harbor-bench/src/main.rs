@@ -71,8 +71,8 @@ fn apply_pin(mode: PinMode) -> String {
 
 fn main() {
     let mut files = Vec::new();
-    let (mut ms, mut clocks, mut jit, mut json, mut profile, mut pin) =
-        (8000u64, vec![240u32, 200, 160, 120], true, false, false, PinMode::None);
+    let (mut ms, mut clocks, mut jit, mut json, mut profile, mut usb, mut pin) =
+        (8000u64, vec![240u32, 200, 160, 120], true, false, false, false, PinMode::None);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -81,6 +81,7 @@ fn main() {
             "--no-jit" => jit = false,
             "--json" => json = true,
             "--profile" => profile = true,
+            "--usb" => usb = true,
             "--pin" => {
                 pin = match args.next().expect("--pin none|prime|big").as_str() {
                     "prime" => PinMode::Prime,
@@ -109,7 +110,7 @@ fn main() {
         };
         let name = std::path::Path::new(path).file_stem().map_or(path.clone(), |s| s.to_string_lossy().into_owned());
         for &mhz in &clocks {
-            match bench(&pkg, mhz, jit, ms, profile) {
+            match bench(&pkg, mhz, jit, ms, profile, usb) {
                 Ok(res) => {
                     if json {
                         println!("{{\"firmware\":\"{name}\",\"mhz\":{mhz},\"jit\":{},\"realtime\":{:.3},\"audioFrames\":{}}}", res.jit_active, res.x_real, res.frames);
@@ -167,8 +168,8 @@ struct BenchResult {
 }
 
 /// (steady times real time, audio frames made, whether the JIT was on, plus profile breakdown)
-fn bench(pkg: &[u8], mhz: u32, jit: bool, ms: u64, profile: bool) -> Result<BenchResult, String> {
-    let mut m = Machine::boot(pkg, &[], mhz, None, jit)?;
+fn bench(pkg: &[u8], mhz: u32, jit: bool, ms: u64, profile: bool, usb: bool) -> Result<BenchResult, String> {
+    let mut m = Machine::boot(pkg, &[], mhz, None, jit, usb)?;
     if profile {
         m.set_profile(true);
     }

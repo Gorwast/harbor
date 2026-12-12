@@ -26,12 +26,14 @@ data class StorageSummary(
     val uncompressedRecordingsCount: Int = 0,
     val cacheBytes: Long = 0L,
     val catalogBytes: Long = 0L,
+    val offlineEditorsBytes: Long = 0L,
+    val offlineEditorsCount: Int = 0,
     val deviceFreeBytes: Long = 0L,
     val deviceTotalBytes: Long = 0L,
 ) {
     val orphanSavesCount: Int get() = orphanSaves.size
     val totalSavesBytes: Long get() = activeSavesBytes + orphanSavesBytes
-    val appInternalBytes: Long get() = firmwaresBytes + totalSavesBytes + cacheBytes + catalogBytes
+    val appInternalBytes: Long get() = firmwaresBytes + totalSavesBytes + cacheBytes + catalogBytes + offlineEditorsBytes
     val totalHarborBytes: Long get() = appInternalBytes + recordingsBytes
 }
 
@@ -42,6 +44,7 @@ suspend fun computeStorageSummary(
     saves: SaveStore,
     screenshots: Screenshots,
     recordings: Recordings,
+    editors: EditorStore? = null,
 ): StorageSummary = withContext(Dispatchers.IO) {
     val installed = store.installed.value
     val installedShas = installed.map { it.sha }.toSet()
@@ -66,6 +69,8 @@ suspend fun computeStorageSummary(
         uncompressedRecordingsCount = uncompressed.size,
         cacheBytes = screenshots.diskBytes() + shareCache,
         catalogBytes = catalogFiles,
+        offlineEditorsBytes = editors?.diskBytes() ?: 0L,
+        offlineEditorsCount = editors?.saved?.value?.size ?: 0,
         deviceFreeBytes = stat?.availableBytes ?: 0L,
         deviceTotalBytes = stat?.totalBytes ?: 0L,
     )
