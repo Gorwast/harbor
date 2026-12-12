@@ -503,6 +503,7 @@ fun LibraryScreen(
                                     onKeepOffline = { keepOffline(e) },
                                     onRequestRemove = { removingPkg = it },
                                     onEditNote = { editingNote = it },
+                                    onOpenEditor = { url -> ui.openEditor(EditorRequest(e.id, e.name, url)) },
                                 )
                             } else {
                                 Text("Pick a firmware to see its details.", color = Tokens.dim)
@@ -749,6 +750,7 @@ fun LibraryScreen(
                                     onKeepOffline = { keepOffline(e) },
                                     onRequestRemove = { removingPkg = it },
                                     onEditNote = { editingNote = it },
+                                    onOpenEditor = { url -> ui.openEditor(EditorRequest(e.id, e.name, url)) },
                                 )
                             } else {
                                 Text("Pick a firmware to see its details.", color = Tokens.dim)
@@ -772,6 +774,7 @@ fun LibraryScreen(
                     onKeepOffline = { keepOffline(sel) },
                     onRequestRemove = { selected = null; removingPkg = it },
                     onEditNote = { editingNote = it },
+                    onOpenEditor = { url -> selected = null; ui.openEditor(EditorRequest(sel.id, sel.name, url)) },
                 )
             }
         }
@@ -1324,11 +1327,18 @@ fun FirmwareDetails(
     onKeepOffline: () -> Unit = {},
     onRequestRemove: (InstalledPackage) -> Unit = { app.store.remove(it.sha) },
     onEditNote: (InstalledPackage) -> Unit = {},
+    onOpenEditor: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val installed by app.store.installed.collectAsState()
     val downloading by app.store.downloading.collectAsState()
+    val savedEditors by app.editors.saved.collectAsState()
+    val mirroringEditors by app.editors.mirroring.collectAsState()
     val versions = installed.filter { it.catalogId == e.id }.sortedByDescending { it.addedAt }
+    val editorSaved = savedEditors.any { it.id == e.id }
+    val editorMirroring = mirroringEditors[e.id] != null
+    var editorStatus by remember(e.id) { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FirmwareImage(app, e.image ?: e.card, "Screenshot of ${e.name}", 280.dp)
@@ -1360,6 +1370,33 @@ fun FirmwareDetails(
             }
             if (e.playable && !e.byo && versions.isEmpty() && downloading[e.id] == null) {
                 OutlinedButton(onClick = onKeepOffline) { Text("Keep offline") }
+            }
+        }
+        e.editor?.let { editorUrl ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilledTonalButton(onClick = { onOpenEditor(editorUrl) }) { Text("Sound editor") }
+                OutlinedButton(
+                    enabled = !editorMirroring,
+                    onClick = {
+                        scope.launch {
+                            editorStatus = null
+                            runCatching { app.editors.saveOffline(e.id, e.name, editorUrl) }
+                                .onSuccess { meta -> editorStatus = "Saved offline (${meta.fileCount} files)." }
+                                .onFailure { err -> editorStatus = "Offline save failed: ${err.message}" }
+                        }
+                    },
+                ) {
+                    Text(
+                        when {
+                            editorMirroring -> "Saving editor…"
+                            editorSaved -> "Refresh offline editor"
+                            else -> "Save editor offline"
+                        },
+                    )
+                }
+            }
+            editorStatus?.let { msg ->
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = Tokens.amberHi)
             }
         }
         if (e.embedded != null) Text("This firmware lives inside its installer page; Harbor can't fetch it yet.", style = MaterialTheme.typography.bodySmall)

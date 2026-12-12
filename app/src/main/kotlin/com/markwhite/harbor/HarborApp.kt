@@ -6,6 +6,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.markwhite.harbor.data.Catalog
+import com.markwhite.harbor.data.EditorStore
 import com.markwhite.harbor.data.FirmwareStore
 import com.markwhite.harbor.data.Recordings
 import com.markwhite.harbor.data.SaveStore
@@ -37,6 +38,8 @@ class HarborApp : Application() {
         private set
     lateinit var screenshots: Screenshots
         private set
+    lateinit var editors: EditorStore
+        private set
 
     /** Whether an activity of ours is started. */
     @Volatile var inForeground = false
@@ -55,6 +58,7 @@ class HarborApp : Application() {
         midi = MidiHub(this, settings)
         studio = StudioRecorder(this, harbor, midi, recordings, settings)
         screenshots = Screenshots(this)
+        editors = EditorStore(this)
         harbor.recoverRecordings()
         // keep the firmware list current: packages move on the hub as authors release
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch { catalog.refreshIfStale() }

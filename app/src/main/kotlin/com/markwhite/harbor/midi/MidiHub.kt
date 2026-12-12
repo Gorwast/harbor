@@ -84,6 +84,12 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     private val outPorts = ConcurrentHashMap<Int, MidiInputPort>()
     private val activityAt = ConcurrentHashMap<Int, Long>()
     private val clockExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "HarborMidiClock").apply { isDaemon = true } }
+    private val editorSendExec = Executors.newSingleThreadExecutor { r -> Thread(r, "HarborMidiEditorTx").apply { isDaemon = true } }
+    @Volatile private var editorDeviceId: Int? = null
+    @Volatile private var editorCallback: ((ByteArray) -> Unit)? = null
+    private val editorRxLock = Any()
+    private val editorSysexBuf = java.io.ByteArrayOutputStream()
+    private var inEditorSysex = false
     private var clockFuture: ScheduledFuture<*>? = null
     private var usbToComputer = false
     private var started = false
@@ -185,6 +191,13 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         val ports = (0 until d.outputPortCount).mapNotNull { device.openOutputPort(it) }
         val receiver = object : MidiReceiver() {
             override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                if (editorDeviceId == source) {
+                    handleEditorIncoming(msg, offset, count)
+                    val now = System.nanoTime()
+                    activityAt[source] = now
+                    _activity.value = now
+                    return
+                }
                 // In Independent mode, external MIDI devices do not trigger Harbor's emulated synth.
                 if (settings.midiOutMode.value == com.markwhite.harbor.data.MidiOutMode.Independent) return
                 if (NativeEngine.midiData(source, msg, offset, count, timestamp)) {
@@ -269,6 +282,93 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         for (port in outPorts.values) {
             runCatching { port.send(bytes, 0, bytes.size, ts) }
         }
+    }
+
+    // ---------------------------------------------------------- Editor Raw SysEx Bridge
+
+    /**
+     * Route raw incoming MIDI/SysEx bytes from [deviceId] directly to [onMessage] (bypassing the
+     * emulator and control mappings). Pass `null` to end the editor session.
+     */
+    fun setEditorDevice(deviceId: Int?, onMessage: ((ByteArray) -> Unit)?) {
+        synchronized(editorRxLock) {
+            editorDeviceId = deviceId
+            editorCallback = onMessage
+            editorSysexBuf.reset()
+            inEditorSysex = false
+        }
+        if (deviceId != null) {
+            infos[deviceId]?.let { d ->
+                if (!open.containsKey(deviceId)) openDevice(d)
+            }
+        }
+    }
+
+    /** Send a complete MIDI or SysEx message to one specific physical device, chunking large SysEx safely. */
+    fun sendToDevice(deviceId: Int, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        editorSendExec.execute {
+            val port = outPorts[deviceId] ?: return@execute
+            val chunks = chunkMidiBytes(bytes, MAX_EDITOR_SYSEX_CHUNK)
+            for (i in chunks.indices) {
+                val c = chunks[i]
+                runCatching { port.send(c, 0, c.size, System.nanoTime()) }
+                if (chunks.size > 1 && i + 1 < chunks.size) {
+                    runCatching { Thread.sleep(2L) }
+                }
+            }
+        }
+    }
+
+    /** Preferred connected physical FM-1 target (or null if none is connected). */
+    fun preferredPhysicalTarget(): MidiOutTarget? =
+        _outTargets.value.firstOrNull { it.isFm1 && it.connected }
+            ?: _outTargets.value.firstOrNull { it.connected }
+
+    private fun handleEditorIncoming(msg: ByteArray, offset: Int, count: Int) {
+        val cb = editorCallback ?: return
+        if (count <= 0) return
+        val completed = mutableListOf<ByteArray>()
+        synchronized(editorRxLock) {
+            var i = offset
+            val end = (offset + count).coerceAtMost(msg.size)
+            while (i < end) {
+                val b = msg[i].toInt() and 0xFF
+                if (inEditorSysex) {
+                    if (b >= 0xF8) {
+                        // Real-time byte interleaved inside SysEx
+                        completed.add(byteArrayOf(b.toByte()))
+                    } else if (b == 0xF7) {
+                        editorSysexBuf.write(0xF7)
+                        completed.add(editorSysexBuf.toByteArray())
+                        editorSysexBuf.reset()
+                        inEditorSysex = false
+                    } else if (b >= 0x80) {
+                        // Aborted SysEx, new status byte starts
+                        editorSysexBuf.reset()
+                        inEditorSysex = false
+                        continue
+                    } else {
+                        editorSysexBuf.write(b)
+                    }
+                    i++
+                    continue
+                }
+                if (b == 0xF0) {
+                    editorSysexBuf.reset()
+                    editorSysexBuf.write(0xF0)
+                    inEditorSysex = true
+                    i++
+                } else {
+                    // Forward remaining non-SysEx bytes as a chunk (Android delivers framed messages)
+                    var nextSysex = i + 1
+                    while (nextSysex < end && (msg[nextSysex].toInt() and 0xFF) != 0xF0) nextSysex++
+                    completed.add(msg.copyOfRange(i, nextSysex))
+                    i = nextSysex
+                }
+            }
+        }
+        for (frame in completed) cb(frame)
     }
 
     fun sendNoteOn(note: Int, velocity: Int, channel: Int = settings.midiOutChannel.value) {
@@ -408,6 +508,19 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     companion object {
         private const val TAG = "MidiHub"
         private const val CLOCK_SOURCE_ID = 9001
+        const val MAX_EDITOR_SYSEX_CHUNK = 1024
+        /** Split a MIDI/SysEx buffer into slices of at most [maxBytes] for Android's MidiInputPort. */
+        fun chunkMidiBytes(bytes: ByteArray, maxBytes: Int = MAX_EDITOR_SYSEX_CHUNK): List<ByteArray> {
+            if (bytes.size <= maxBytes) return listOf(bytes)
+            val out = ArrayList<ByteArray>((bytes.size + maxBytes - 1) / maxBytes)
+            var off = 0
+            while (off < bytes.size) {
+                val end = (off + maxBytes).coerceAtMost(bytes.size)
+                out.add(bytes.copyOfRange(off, end))
+                off = end
+            }
+            return out
+        }
         /** UsbManager's sticky broadcast (hidden constant): extras "connected", "configured", "midi". */
         private const val USB_STATE = "android.hardware.usb.action.USB_STATE"
         val BLE_MIDI_SERVICE: java.util.UUID = java.util.UUID.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700")

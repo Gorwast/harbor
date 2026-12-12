@@ -58,6 +58,10 @@ data class FirmwareEntry(
     val updated: String = "",
     val chip: String? = null,
     val release: String? = null,
+    /** Web MIDI editor URL for this firmware (from the Hub's catalog.json, or fm1-editor.com for stock). */
+    val editor: String? = null,
+    /** USB product regex from the Hub (e.g. `FM-1_91\d`). */
+    val ident: String? = null,
 ) {
     val title: String get() = if (version.isBlank()) name else "$name $version"
     val playable: Boolean get() = `package` != null || byo
@@ -131,6 +135,8 @@ data class HubEntry(
     val release: String? = null,
     val image: String? = null,
     val card: String? = null,
+    val editor: String? = null,
+    val ident: String? = null,
 ) {
     fun parsedKinds(): List<String> = when (kind) {
         is JsonPrimitive -> listOfNotNull(kind.contentOrNull?.lowercase()?.takeIf { it.isNotBlank() })
@@ -231,6 +237,7 @@ class Catalog(private val context: Context) {
         const val CATALOG_URL = "https://joakimeriksson.github.io/fm1-emu/firmwares.json"
         const val HUB = "https://thefirmwarehub.com/"
         const val HUB_CATALOG_URL = HUB + "catalog.json"
+        const val STOCK_EDITOR_URL = "https://fm1-editor.com/"
         val USER_AGENT: String = "Harbor/${com.markwhite.harbor.BuildConfig.VERSION_NAME} (Android; +https://github.com/Gorwast/harbor)"
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -277,9 +284,11 @@ class Catalog(private val context: Context) {
             val entries = listed.firmwares.map { e ->
                 val h = (e.hub ?: HUB_ALIASES[e.id] ?: e.id).let(byId::get)
                 if (h == null || e.byo || !usable(h)) {
+                    val defaultEditor = if (e.id == "mvave" && e.editor.isNullOrBlank()) STOCK_EDITOR_URL else e.editor
                     return@map e.copy(
                         image = resolveHubUrl(e.image) ?: e.image,
                         card = resolveHubUrl(e.card) ?: e.card,
+                        editor = defaultEditor,
                     )
                 }
                 linked += h.id
@@ -301,6 +310,8 @@ class Catalog(private val context: Context) {
                     updated = h.published.ifBlank { h.date },
                     chip = h.chip,
                     release = h.release,
+                    editor = h.editor?.trim()?.takeIf { it.isNotBlank() } ?: e.editor,
+                    ident = h.ident?.trim()?.takeIf { it.isNotBlank() } ?: e.ident,
                 )
             }
             val listedIds = listed.firmwares.map { it.id }.toSet()
@@ -313,6 +324,8 @@ class Catalog(private val context: Context) {
                     sha256 = h.sha256, hubOnly = true, beta = h.beta, image = img, card = crd,
                     kinds = h.parsedKinds(), installs = h.installs, stars = h.stars,
                     added = h.added, updated = h.published.ifBlank { h.date }, chip = h.chip, release = h.release,
+                    editor = h.editor?.trim()?.takeIf { it.isNotBlank() },
+                    ident = h.ident?.trim()?.takeIf { it.isNotBlank() },
                 )
             }.sortedBy { it.name.lowercase() }
             return listed.copy(firmwares = entries + extra)

@@ -75,6 +75,7 @@ fun StorageTab(
     val installed by app.store.installed.collectAsState()
     val saveRev by app.saves.revision.collectAsState()
     val recVersion by app.recordings.version.collectAsState()
+    val offlineEditors by app.editors.saved.collectAsState()
 
     var summary by remember { mutableStateOf<StorageSummary?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -101,8 +102,8 @@ fun StorageTab(
         }
     }
 
-    LaunchedEffect(installed, saveRev, recVersion, refreshTick) {
-        summary = computeStorageSummary(context, app.store, app.saves, app.screenshots, app.recordings)
+    LaunchedEffect(installed, saveRev, recVersion, offlineEditors, refreshTick) {
+        summary = computeStorageSummary(context, app.store, app.saves, app.screenshots, app.recordings, app.editors)
     }
 
     val s = summary
@@ -145,6 +146,9 @@ fun StorageTab(
                     LegendRow(Tokens.amber, "Downloaded firmwares (${s.firmwaresCount})", formatBytes(s.firmwaresBytes))
                     LegendRow(Tokens.green, "Saved flash patches (${s.activeSavesCount + s.orphanSavesCount})", formatBytes(s.totalSavesBytes))
                     LegendRow(ColorRecordings, "Recordings in Music/Harbor (${s.recordingsCount})", formatBytes(s.recordingsBytes))
+                    if (s.offlineEditorsCount > 0) {
+                        LegendRow(Tokens.amberHi, "Offline editors (${s.offlineEditorsCount})", formatBytes(s.offlineEditorsBytes))
+                    }
                     LegendRow(ColorCache, "Screenshots & temp cache", formatBytes(s.cacheBytes + s.catalogBytes))
                 }
             }
@@ -161,6 +165,20 @@ fun StorageTab(
                         scope.launch(Dispatchers.IO) {
                             app.screenshots.clearCache()
                             clearShareCache(context)
+                            refreshTick++
+                        }
+                    },
+                )
+                HorizontalDivider(color = Tokens.line.copy(alpha = 0.5f))
+                CleanupRow(
+                    title = "Offline editors",
+                    sub = if (s.offlineEditorsCount == 0) "No firmware editors saved for offline use"
+                    else "${s.offlineEditorsCount} saved editor${if (s.offlineEditorsCount == 1) "" else "s"} · ${formatBytes(s.offlineEditorsBytes)}",
+                    actionLabel = "Clear",
+                    enabled = s.offlineEditorsCount > 0,
+                    onAction = {
+                        scope.launch(Dispatchers.IO) {
+                            app.editors.clearAll()
                             refreshTick++
                         }
                     },
