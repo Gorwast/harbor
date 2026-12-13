@@ -1068,7 +1068,7 @@ private fun FirmwareCard(
  * usable one: the card reads the same without it.
  */
 @Composable
-private fun FirmwareImage(app: HarborApp, url: String?, description: String?, maxHeight: Dp) {
+internal fun FirmwareImage(app: HarborApp, url: String?, description: String?, maxHeight: Dp) {
     if (url == null) return
     val image by produceState(app.screenshots.cached(url), url) { if (value == null) value = app.screenshots.load(url) }
     val img = image ?: return

@@ -79,6 +79,216 @@ val DinIcon: ImageVector by lazy {
     }.build()
 }
 
+/** Pocket M-VAVE FM-1 hardware silhouette: case, small OLED screen, 4 knobs, and mini keys. */
+val Fm1Icon: ImageVector by lazy {
+    ImageVector.Builder("fm1", 24.dp, 24.dp, 24f, 24f).apply {
+        // Case outline
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(3.5f, 5f); lineTo(20.5f, 5f)
+            quadTo(22f, 5f, 22f, 6.5f); lineTo(22f, 17.5f)
+            quadTo(22f, 19f, 20.5f, 19f); lineTo(3.5f, 19f)
+            quadTo(2f, 19f, 2f, 17.5f); lineTo(2f, 6.5f)
+            quadTo(2f, 5f, 3.5f, 5f); close()
+        }
+        // Small OLED screen (top-left)
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4.2f, 7.2f); lineTo(9.4f, 7.2f); lineTo(9.4f, 11.4f); lineTo(4.2f, 11.4f); close()
+        }
+        // 4 rotary knobs (top-right)
+        for (x in listOf(11.6f, 14.3f, 17.0f, 19.7f)) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(x - 1.0f, 9.2f); arcToRelative(1.0f, 1.0f, 0f, true, true, 2.0f, 0f)
+                arcToRelative(1.0f, 1.0f, 0f, true, true, -2.0f, 0f); close()
+            }
+        }
+        // Mini keybed strip along bottom
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.2f, fill = null) {
+            moveTo(4f, 13.8f); lineTo(20f, 13.8f)
+            for (x in listOf(6.6f, 9.3f, 12.0f, 14.7f, 17.4f)) {
+                moveTo(x, 13.8f); lineTo(x, 17.6f)
+            }
+        }
+    }.build()
+}
+
+/** Smartphone silhouette (Onboarding: Phone Synth mode). */
+val PhoneIcon: ImageVector by lazy {
+    ImageVector.Builder("phone", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(7.5f, 2.5f); lineTo(16.5f, 2.5f)
+            quadTo(18f, 2.5f, 18f, 4f); lineTo(18f, 20f)
+            quadTo(18f, 21.5f, 16.5f, 21.5f); lineTo(7.5f, 21.5f)
+            quadTo(6f, 21.5f, 6f, 20f); lineTo(6f, 4f)
+            quadTo(6f, 2.5f, 7.5f, 2.5f); close()
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.4f, fill = null) {
+            moveTo(10f, 18.8f); lineTo(14f, 18.8f)
+        }
+        // Little waveform on screen
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.5f, fill = null) {
+            moveTo(8.5f, 11.5f); lineTo(10f, 9f); lineTo(12f, 13.5f); lineTo(14f, 8.5f); lineTo(15.5f, 11.5f)
+        }
+    }.build()
+}
+
+/** Phone + FM-1 linked silhouette (Onboarding: Hybrid mode). */
+val HybridIcon: ImageVector by lazy {
+    ImageVector.Builder("hybrid", 24.dp, 24.dp, 24f, 24f).apply {
+        // Compact phone (left)
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, fill = null) {
+            moveTo(2.5f, 5.5f); lineTo(8.5f, 5.5f); lineTo(8.5f, 18.5f); lineTo(2.5f, 18.5f); close()
+        }
+        // Link bridge
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, fill = null) {
+            moveTo(8.5f, 12f); lineTo(11.5f, 12f)
+        }
+        // Compact FM-1 (right)
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, fill = null) {
+            moveTo(11.5f, 7.5f); lineTo(21.5f, 7.5f); lineTo(21.5f, 16.5f); lineTo(11.5f, 16.5f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(13f, 9.2f); lineTo(16f, 9.2f); lineTo(16f, 11.8f); lineTo(13f, 11.8f); close()
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.2f, fill = null) {
+            moveTo(13f, 14f); lineTo(20f, 14f)
+        }
+    }.build()
+}
+
+/** Three horizontal slider tracks (Sound editor & Controls). */
+val TuneIcon: ImageVector by lazy {
+    ImageVector.Builder("tune", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(3f, 6f); lineTo(21f, 6f)
+            moveTo(3f, 12f); lineTo(21f, 12f)
+            moveTo(3f, 18f); lineTo(21f, 18f)
+        }
+        for ((x, y) in listOf(8f to 6f, 16f to 12f, 10f to 18f)) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(x - 2.1f, y); arcToRelative(2.1f, 2.1f, 0f, true, true, 4.2f, 0f)
+                arcToRelative(2.1f, 2.1f, 0f, true, true, -4.2f, 0f); close()
+            }
+        }
+    }.build()
+}
+
+/** Mini piano keyboard (Editor audition keys & MIDI learn). */
+val KeyboardIcon: ImageVector by lazy {
+    ImageVector.Builder("keyboard", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(3f, 6f); lineTo(21f, 6f); lineTo(21f, 18f); lineTo(3f, 18f); close()
+            moveTo(7.5f, 12f); lineTo(7.5f, 18f)
+            moveTo(12f, 12f); lineTo(12f, 18f)
+            moveTo(16.5f, 12f); lineTo(16.5f, 18f)
+        }
+        for (x in listOf(6.2f, 10.7f, 15.2f)) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(x, 6f); lineTo(x + 2.6f, 6f); lineTo(x + 2.6f, 12.2f); lineTo(x, 12.2f); close()
+            }
+        }
+    }.build()
+}
+
+/** Download arrow into tray (Save editor offline). */
+val SaveOfflineIcon: ImageVector by lazy {
+    ImageVector.Builder("save_offline", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, fill = null) {
+            moveTo(12f, 4f); lineTo(12f, 14.5f)
+            moveTo(8f, 11f); lineTo(12f, 15f); lineTo(16f, 11f)
+            moveTo(4.5f, 17.5f); lineTo(4.5f, 19.5f); lineTo(19.5f, 19.5f); lineTo(19.5f, 17.5f)
+        }
+    }.build()
+}
+
+/** Checkmark inside tray (Editor saved offline / sync). */
+val OfflineDoneIcon: ImageVector by lazy {
+    ImageVector.Builder("offline_done", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, fill = null) {
+            moveTo(6.5f, 11.5f); lineTo(10.5f, 15.5f); lineTo(18f, 7.5f)
+            moveTo(4.5f, 18.5f); lineTo(19.5f, 18.5f)
+        }
+    }.build()
+}
+
+/** Swatch palette (Panel colours). */
+val PaletteIcon: ImageVector by lazy {
+    ImageVector.Builder("palette", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(12f, 3f); arcToRelative(9f, 9f, 0f, true, true, -0.01f, 0f); close()
+        }
+        for ((x, y) in listOf(8.5f to 9.5f, 12f to 7.5f, 15.5f to 9.5f, 15f to 14f)) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(x - 1.3f, y); arcToRelative(1.3f, 1.3f, 0f, true, true, 2.6f, 0f)
+                arcToRelative(1.3f, 1.3f, 0f, true, true, -2.6f, 0f); close()
+            }
+        }
+    }.build()
+}
+
+/** Corner brackets (Performance mode). */
+val FullscreenIcon: ImageVector by lazy {
+    ImageVector.Builder("fullscreen", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, fill = null) {
+            moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
+            moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
+            moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
+            moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+        }
+    }.build()
+}
+
+/** Audio waveform bars (Audio & Recording). */
+val AudioWaveIcon: ImageVector by lazy {
+    ImageVector.Builder("audio_wave", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, fill = null) {
+            moveTo(4f, 10f); lineTo(4f, 14f)
+            moveTo(8f, 7f); lineTo(8f, 17f)
+            moveTo(12f, 4f); lineTo(12f, 20f)
+            moveTo(16f, 7.5f); lineTo(16f, 16.5f)
+            moveTo(20f, 10f); lineTo(20f, 14f)
+        }
+    }.build()
+}
+
+/** Stacked storage bars (Storage & offline data). */
+val StorageIcon: ImageVector by lazy {
+    ImageVector.Builder("storage", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, fill = null) {
+            moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 10f); lineTo(4f, 10f); close()
+            moveTo(4f, 14f); lineTo(20f, 14f); lineTo(20f, 19f); lineTo(4f, 19f); close()
+        }
+        for (y in listOf(7.5f, 16.5f)) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f - 1f, y); arcToRelative(1f, 1f, 0f, true, true, 2f, 0f)
+                arcToRelative(1f, 1f, 0f, true, true, -2f, 0f); close()
+            }
+        }
+    }.build()
+}
+
+/** Compact green FM-1 hardware icon badge for the Play header (~32 dp instead of a wide text pill). */
+@Composable
+fun Fm1ConnectedBadge(
+    deviceName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .height(30.dp)
+            .clip(shape)
+            .background(Tokens.green.copy(alpha = 0.16f))
+            .border(1.dp, Tokens.green.copy(alpha = 0.6f), shape)
+            .clickable(onClickLabel = "FM-1 hardware connected", onClick = onClick)
+            .semantics { contentDescription = "FM-1 connected: $deviceName. Open Studio & FM-1" }
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Fm1Icon, null, Modifier.size(18.dp), tint = Tokens.green)
+    }
+}
+
 @Composable
 fun SaveChip(state: SaveState, onClick: () -> Unit) {
     val (icon, text, tint) = when (state) {
@@ -101,6 +311,31 @@ fun MidiChip(activity: Long, sources: Int, hint: Boolean, compact: Boolean = fal
     LaunchedEffect(activity) {
         if (activity != 0L) { lit = true; delay(120); lit = false }
     }
+    if (compact) {
+        val shape = RoundedCornerShape(10.dp)
+        Row(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(shape)
+                .background(Tokens.well.copy(alpha = 0.7f))
+                .border(1.dp, if (lit || hint) Tokens.amber.copy(alpha = 0.55f) else Tokens.line.copy(alpha = 0.6f), shape)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "MIDI, $sources sources" + if (hint) ", USB hint" else "" }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(DinIcon, null, Modifier.size(15.dp), tint = if (sources > 0) Tokens.ink else Tokens.dim)
+            Canvas(Modifier.size(6.dp)) {
+                drawCircle(if (lit) Tokens.amber else if (sources > 0) Tokens.green.copy(alpha = 0.7f) else Tokens.line)
+            }
+            if (sources > 0) {
+                Text("$sources", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Tokens.ink)
+            }
+            if (hint) Canvas(Modifier.size(5.dp)) { drawCircle(Tokens.amber, style = Stroke(1.3.dp.toPx())) }
+        }
+        return
+    }
     AssistChip(
         onClick = onClick,
         modifier = Modifier.semantics { contentDescription = "MIDI, $sources sources" + if (hint) ", USB hint" else "" },
@@ -109,8 +344,7 @@ fun MidiChip(activity: Long, sources: Int, hint: Boolean, compact: Boolean = fal
                 Canvas(Modifier.size(7.dp)) {
                     drawCircle(if (lit) Tokens.amber else Tokens.line)
                 }
-                if (!compact) Text(if (sources > 0) "MIDI $sources" else "MIDI")
-                else if (sources > 0) Text("$sources")
+                Text(if (sources > 0) "MIDI $sources" else "MIDI")
                 if (hint) Canvas(Modifier.size(6.dp)) { drawCircle(Tokens.amber, style = Stroke(1.5.dp.toPx())) }
             }
         },
@@ -120,7 +354,7 @@ fun MidiChip(activity: Long, sources: Int, hint: Boolean, compact: Boolean = fal
 
 /**
  * "240 MHz · 42%": amber over 80% of the audio time, red while dropping out. [compact] (a phone
- * in portrait): one of the two. Collects [statusFlow] locally so parents never recompose at 10 Hz.
+ * in portrait): tight icon-height pill. Collects [statusFlow] locally so parents never recompose at 10 Hz.
  */
 @Composable
 fun LoadChip(statusFlow: StateFlow<EngineStatus>, compact: Boolean = false, onClick: () -> Unit) {
@@ -132,10 +366,25 @@ fun LoadChip(statusFlow: StateFlow<EngineStatus>, compact: Boolean = false, onCl
         else -> Tokens.ink
     }
     val text = when {
-        s.speed <= 0 -> "${s.mhz} MHz"
-        // a phone in portrait: the load, or the clock when it's reduced (the colour still warns)
-        compact -> if (s.mhz >= 240) "$load%" else "${s.mhz} MHz"
+        s.speed <= 0 -> if (compact) "${s.mhz}M" else "${s.mhz} MHz"
+        compact -> if (s.mhz >= 240) "$load%" else "${s.mhz}M"
         else -> "${s.mhz} MHz · $load%"
+    }
+    if (compact) {
+        val shape = RoundedCornerShape(10.dp)
+        Box(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(shape)
+                .background(Tokens.well.copy(alpha = 0.7f))
+                .border(1.dp, if (s.late > 0) Tokens.error.copy(alpha = 0.6f) else Tokens.line.copy(alpha = 0.6f), shape)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"), color = color)
+        }
+        return
     }
     AssistChip(onClick = onClick, label = { Text(text, color = color) })
 }

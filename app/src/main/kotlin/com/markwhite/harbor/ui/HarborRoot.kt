@@ -232,7 +232,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
                     Screen.Controls -> ControlsScreen(app, ::back)
                     Screen.Help -> HelpScreen(::back)
                     Screen.About -> AboutScreen(app, ::back)
-                    Screen.Settings -> SettingsHub(::go, ::back)
+                    Screen.Settings -> SettingsHub(::go, ::back, onReplaySetup = { onboarded = false })
                     Screen.Editor -> editorRequest?.let { req -> EditorScreen(app, req, onClose = ::back) } ?: back()
                 }
             }

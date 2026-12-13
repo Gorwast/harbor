@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,13 +69,13 @@ fun Fm1ConnectedPill(
         border = BorderStroke(1.dp, Tokens.green.copy(alpha = 0.55f)),
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Tokens.green))
+            androidx.compose.material3.Icon(com.markwhite.harbor.ui.Fm1Icon, null, Modifier.size(15.dp), tint = Tokens.green)
             Text(
-                "FM-1 connected",
+                "FM-1",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = Tokens.green,
                 maxLines = 1,
@@ -108,6 +109,7 @@ fun Fm1CompanionSheetContent(
     val autoSyncClock by app.settings.autoSyncClockOnRecord.collectAsState()
     val usbGapRepair by app.settings.usbGapRepair.collectAsState()
     val studioState by app.studio.state.collectAsState()
+    var showUsbDetails by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val probedDiag = androidx.compose.runtime.remember(studioState.active, studioState.hwDiagnostics, fm1Name) {
         studioState.hwDiagnostics.ifBlank { app.studio.hardware.probeInputDiagnostics() }
     }
@@ -226,17 +228,42 @@ fun Fm1CompanionSheetContent(
                     "Starts & stops 24 PPQN Clock + Transport automatically when recording",
                     app.settings::setAutoSyncClockOnRecord,
                 )
-                SwitchRow(
-                    "USB zero-gap repair",
-                    usbGapRepair,
-                    "Splices short USB packet zero-pad bursts (turn off to A/B test raw USB audio)",
-                    app.settings::setUsbGapRepair,
-                )
-                Text(
-                    "USB audio: $probedDiag",
-                    style = Mono,
-                    color = Tokens.dim,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showUsbDetails = !showUsbDetails }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (showUsbDetails) "USB audio details ▴" else "USB audio details ▾",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Tokens.dim,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!showUsbDetails && studioState.active) {
+                        Text(
+                            studioState.hwInputLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Tokens.amberHi,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (showUsbDetails) {
+                    Text(
+                        probedDiag,
+                        style = Mono,
+                        color = Tokens.dim,
+                    )
+                    SwitchRow(
+                        "USB zero-gap repair (AudioRecord fallback)",
+                        usbGapRepair,
+                        "Splices short zero-pad bursts when direct UAC1 is unavailable",
+                        app.settings::setUsbGapRepair,
+                    )
+                }
             }
         }
 

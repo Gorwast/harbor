@@ -59,7 +59,16 @@ import com.markwhite.harbor.R
 import com.markwhite.harbor.data.FirmwareEntry
 import com.markwhite.harbor.data.KeybedMode
 import com.markwhite.harbor.data.KnobGesture
+import com.markwhite.harbor.data.UsageMode
+import com.markwhite.harbor.ui.AudioWaveIcon
+import com.markwhite.harbor.ui.DinIcon
+import com.markwhite.harbor.ui.Fm1Icon
+import com.markwhite.harbor.ui.HybridIcon
+import com.markwhite.harbor.ui.KeyboardIcon
+import com.markwhite.harbor.ui.PhoneIcon
 import com.markwhite.harbor.ui.Screen
+import com.markwhite.harbor.ui.StorageIcon
+import com.markwhite.harbor.ui.TuneIcon
 import com.markwhite.harbor.ui.panel.Finish
 import com.markwhite.harbor.ui.panel.Finishes
 import com.markwhite.harbor.ui.panel.Fm1Panel
@@ -124,31 +133,58 @@ fun ControlsScreen(app: HarborApp, onBack: () -> Unit) {
     }
 }
 
+private data class SettingsRowItem(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String,
+    val sub: String,
+    val screen: Screen? = null,
+    val onClick: (() -> Unit)? = null,
+)
+
 @Composable
-fun SettingsHub(go: (Screen) -> Unit, onBack: () -> Unit) {
+fun SettingsHub(go: (Screen) -> Unit, onBack: () -> Unit, onReplaySetup: (() -> Unit)? = null) {
     SubScreen("Settings", onBack) {
         val groups = listOf(
             "Instrument & I/O" to listOf(
-                Triple("MIDI & Hardware", "Devices, MIDI Out & Dual mode, Clock, FM-1 preset", Screen.Midi),
-                Triple("Audio & Recording", "Output, buffer, clock, Studio recording source & format", Screen.Audio),
+                SettingsRowItem(DinIcon, "MIDI & Hardware", "Devices, MIDI Out & Dual mode, Clock, FM-1 preset", Screen.Midi),
+                SettingsRowItem(AudioWaveIcon, "Audio & Recording", "Output, buffer, clock, Studio recording source & format", Screen.Audio),
             ),
             "Panel & Data" to listOf(
-                Triple("Controls & display", "Knobs, keys, velocity, haptics, panel finish", Screen.Controls),
-                Triple("Storage & offline data", "Firmwares, flash saves, recordings, cache", Screen.Storage),
+                SettingsRowItem(TuneIcon, "Controls & display", "Knobs, keys, velocity, haptics, panel finish", Screen.Controls),
+                SettingsRowItem(StorageIcon, "Storage & offline data", "Firmwares, flash saves, offline editors, recordings, cache", Screen.Storage),
             ),
-            "Reference" to listOf(
-                Triple("Help", "Playing, saving, known limits", Screen.Help),
-                Triple("About & licences", "fm1-emu, firmware authors, open source", Screen.About),
-            ),
+            "Reference" to buildList {
+                if (onReplaySetup != null) {
+                    add(SettingsRowItem(HybridIcon, "Setup wizard", "Choose Phone Synth, FM-1 Companion, or Hybrid workflow", onClick = onReplaySetup))
+                }
+                add(SettingsRowItem(KeyboardIcon, "Help", "Playing, saving, known limits", Screen.Help))
+                add(SettingsRowItem(Fm1Icon, "About & licences", "fm1-emu, firmware authors, open source", Screen.About))
+            },
         )
         for ((heading, items) in groups) {
             Section(heading) {
-                items.forEachIndexed { i, (label, sub, screen) ->
+                items.forEachIndexed { i, item ->
                     if (i > 0) HorizontalDivider(color = Tokens.line.copy(alpha = 0.6f))
-                    Row(Modifier.fillMaxWidth().clickable { go(screen) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { item.onClick?.invoke() ?: item.screen?.let(go) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Tokens.well),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(item.icon, null, Modifier.size(18.dp), tint = Tokens.amberHi)
+                        }
                         Column(Modifier.weight(1f)) {
-                            Text(label, style = MaterialTheme.typography.titleMedium)
-                            Text(sub, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                            Text(item.label, style = MaterialTheme.typography.titleMedium)
+                            Text(item.sub, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tokens.dim)
                     }
@@ -286,50 +322,299 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @Composable
 fun Onboarding(app: HarborApp, onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableStateOf(app.settings.usageMode.value) }
+    var companionAlsoEmulate by remember { mutableStateOf(false) }
     val catalog by app.catalog.entries.collectAsState()
-    val suggestions = listOf("felucca", "x0x", "obervave", "amb").mapNotNull { id -> catalog.firmwares.firstOrNull { it.id == id } }
-    var pick by remember { mutableStateOf<FirmwareEntry?>(suggestions.firstOrNull()) }
-    fun finish(play: Boolean) {
-        onDone()
-        if (play) (pick ?: catalog.firmwares.firstOrNull { it.id == catalog.default })?.let { app.harbor.play(it) }
+    val suggestions = remember(catalog) {
+        listOf("felucca", "sloop", "x0x", "obervave", "amb")
+            .mapNotNull { id -> catalog.firmwares.firstOrNull { it.id == id } }
     }
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("${step + 1} / 3", color = Tokens.dim)
+    var pick by remember(suggestions) { mutableStateOf(suggestions.firstOrNull()) }
+
+    fun finish(applyFirmware: Boolean) {
+        app.settings.applyUsageMode(mode)
+        onDone()
+        val shouldDock = applyFirmware && (mode != UsageMode.Companion || companionAlsoEmulate)
+        if (shouldDock) {
+            (pick ?: catalog.firmwares.firstOrNull { it.id == catalog.default })?.let { app.harbor.play(it) }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Tokens.room).safeDrawingPadding(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Progress dots
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (i in 0..2) {
+                    Box(
+                        Modifier
+                            .height(4.dp)
+                            .width(if (i == step) 28.dp else 10.dp)
+                            .clip(CircleShape)
+                            .background(if (i <= step) Tokens.amber else Tokens.line),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text("${step + 1} / 3", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+            }
+
             when (step) {
                 0 -> {
-                    androidx.compose.foundation.Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(120.dp))
-                    Text("Welcome to Harbor", style = MaterialTheme.typography.headlineMedium)
-                    Text("Plays M-VAVE FM-1 firmwares on your phone or tablet, unchanged: Felucca, SLOOP, Skiff and ${catalog.firmwares.size - 3} more.")
-                    Text("Not made by or affiliated with M-VAVE.", color = Tokens.dim)
-                }
-                1 -> {
-                    Text("Pick a firmware to start", style = MaterialTheme.typography.headlineSmall)
-                    for (e in suggestions) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = if (pick == e) Tokens.well else Tokens.card),
-                            modifier = Modifier.fillMaxWidth().clickable { pick = e },
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        androidx.compose.foundation.Image(
+                            painterResource(R.drawable.ic_launcher_foreground),
+                            null,
+                            Modifier.size(64.dp),
+                        )
+                        Column {
+                            Text("Welcome to Harbor", style = MaterialTheme.typography.headlineMedium)
+                            Text("How do you want to use Harbor?", style = MaterialTheme.typography.bodyMedium, color = Tokens.dim)
+                        }
+                    }
+
+                    val modes = listOf(
+                        Triple(
+                            UsageMode.Emulator,
+                            PhoneIcon,
+                            "Play FM-1 firmwares straight on your phone or tablet — no hardware needed.",
+                        ),
+                        Triple(
+                            UsageMode.Companion,
+                            Fm1Icon,
+                            "Record your physical FM-1 over USB-C, edit patches on your phone, and sync MIDI.",
+                        ),
+                        Triple(
+                            UsageMode.Hybrid,
+                            HybridIcon,
+                            "Play phone + physical FM-1 together, layer sounds, edit patches, and record aligned stems.",
+                        ),
+                    )
+                    for ((m, icon, desc) in modes) {
+                        val selected = mode == m
+                        val shape = RoundedCornerShape(16.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(if (selected) Tokens.well else Tokens.card)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) Tokens.amber else Tokens.line.copy(alpha = 0.6f),
+                                    shape = shape,
+                                )
+                                .clickable { mode = m }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Column(Modifier.padding(14.dp)) {
-                                Text((if (pick == e) "● " else "○ ") + e.title, style = MaterialTheme.typography.titleMedium)
-                                Text(e.about, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) Tokens.amber.copy(alpha = 0.18f) else Tokens.room),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(icon, null, Modifier.size(26.dp), tint = if (selected) Tokens.amberHi else Tokens.dim)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    m.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (selected) Tokens.amberHi else Tokens.ink,
+                                )
+                                Text(desc, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
                             }
                         }
                     }
-                    Text("Browse all ${catalog.firmwares.size} later from the firmware title on the Play screen.", style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                    Text(
+                        "You can switch modes anytime from Settings. Not made by or affiliated with M-VAVE.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tokens.faint,
+                    )
                 }
+
+                1 -> {
+                    if (mode == UsageMode.Companion && !companionAlsoEmulate) {
+                        Text("Ready for your FM-1", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "Plug your physical M-VAVE FM-1 into your phone with a USB-C data cable to unlock:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Tokens.dim,
+                        )
+                        val highlights = listOf(
+                            Triple(AudioWaveIcon, "Direct USB audio recording", "Captures clean native 44.1 kHz stereo audio from h1, SLOOP, Felucca, and more."),
+                            Triple(TuneIcon, "In-app sound editors", "Tweak synth patches, sequences, and samples straight from your phone — even offline."),
+                            Triple(DinIcon, "MIDI clock & routing", "Drive your FM-1 from Harbor's touch keybed or sync tempo over USB/Bluetooth MIDI."),
+                        )
+                        for ((icon, title, sub) in highlights) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Tokens.card)
+                                    .border(1.dp, Tokens.line.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Tokens.well),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(icon, null, Modifier.size(20.dp), tint = Tokens.green)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(title, style = MaterialTheme.typography.titleSmall)
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                                }
+                            }
+                        }
+                        TextButton(onClick = { companionAlsoEmulate = true }) {
+                            Text("Also pick a firmware to try in the emulator →", color = Tokens.amberHi)
+                        }
+                    } else {
+                        Text("Pick a firmware to start", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "Harbor downloads firmwares directly from their authors. You can browse all ${catalog.firmwares.size} anytime from Library.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Tokens.dim,
+                        )
+                        for (e in suggestions) {
+                            val selected = pick == e
+                            val shape = RoundedCornerShape(14.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(if (selected) Tokens.well else Tokens.card)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) Tokens.amber else Tokens.line.copy(alpha = 0.5f),
+                                        shape = shape,
+                                    )
+                                    .clickable { pick = e }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Tokens.room),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        e.name.take(2).uppercase(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Tokens.dim,
+                                    )
+                                    FirmwareImage(app, e.cardImage, e.name, 64.dp)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            e.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (selected) Tokens.amberHi else Tokens.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!e.editor.isNullOrBlank()) {
+                                            Text(
+                                                "Editor",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Tokens.green,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Tokens.green.copy(alpha = 0.14f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        e.about,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Tokens.dim,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 else -> {
-                    Text("How to play", style = MaterialTheme.typography.headlineSmall)
-                    Text("• Drag a knob up or down.\n• Use several fingers: chords, or hold a key and turn a knob.\n" +
-                        "• Patches live in the firmware. Use its SAVE button and Harbor keeps what it saves.")
+                    Text("Quick tips", style = MaterialTheme.typography.headlineSmall)
+                    val tips = when (mode) {
+                        UsageMode.Companion -> listOf(
+                            Triple(Fm1Icon, "Look for the green FM-1 icon", "When your FM-1 is plugged in, tap the green FM-1 icon in the top bar for Studio Recording, MIDI Clock, and routing."),
+                            Triple(TuneIcon, "Edit sounds without a PC", "Open Sound editor from ⋮ or MIDI & Hardware, and tap the download icon to keep it offline."),
+                            Triple(AudioWaveIcon, "Record straight to Music/Harbor", "Tap the red dot in the header (or long-press it to switch between Emulated, FM-1 HW, and Both)."),
+                        )
+                        UsageMode.Hybrid -> listOf(
+                            Triple(HybridIcon, "Layer phone + FM-1 together", "Tap the green FM-1 icon to switch keybed routing (Dual/Layered) and record aligned stems + a stereo Mix."),
+                            Triple(KeyboardIcon, "Multi-touch knobs & keys", "Drag knobs up or down, hold chords, or hold a key while turning a knob."),
+                            Triple(TuneIcon, "Sound editors for both", "Open Sound editor from ⋮ and switch between Emulator and Physical FM-1 in the top bar."),
+                        )
+                        UsageMode.Emulator -> listOf(
+                            Triple(KeyboardIcon, "Multi-touch knobs & keys", "Drag knobs up or down. Use several fingers for chords, or hold a key while turning a knob."),
+                            Triple(StorageIcon, "Saves stay with the firmware", "Press the firmware's SAVE button and Harbor automatically keeps its flash patches."),
+                            Triple(TuneIcon, "In-app sound editors", "For firmwares with a web editor (like Felucca or SLOOP), open Sound editor from ⋮ — and save it offline."),
+                        )
+                    }
+                    for ((icon, title, body) in tips) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Tokens.card)
+                                .border(1.dp, Tokens.line.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Tokens.well),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(icon, null, Modifier.size(20.dp), tint = Tokens.amberHi)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.titleSmall)
+                                Text(body, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+
+            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { finish(true) }) { Text("Skip") }
+                if (step > 0) {
+                    TextButton(onClick = { step-- }) { Text("Back") }
+                } else {
+                    TextButton(onClick = { finish(true) }) { Text("Skip") }
+                }
                 Spacer(Modifier.weight(1f))
-                if (step < 2) Button(onClick = { step++ }) { Text("Next") }
-                else Button(onClick = { finish(true) }) { Text("Start playing") }
+                if (step < 2) {
+                    Button(onClick = { step++ }) { Text("Next") }
+                } else {
+                    Button(onClick = { finish(true) }) {
+                        Text(if (mode == UsageMode.Companion && !companionAlsoEmulate) "Open Harbor" else "Start playing")
+                    }
+                }
             }
         }
     }
