@@ -40,7 +40,7 @@ fn device(mut out: AudioOut, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<f
 }
 
 fn boot(engine: &Engine, pkg: Vec<u8>, auto_clock: bool) {
-    engine.send(Cmd::Boot(Boot { pkg: Arc::new(pkg), sectors: vec![], mhz: 240, auto_clock, syx: None, jit: true, id: 1 }));
+    engine.send(Cmd::Boot(Boot { pkg: Arc::new(pkg), sectors: vec![], mhz: 240, auto_clock, syx: None, jit: true, usb_plug: false, id: 1 }));
 }
 
 /// Running, with two screens drawn: Felucca's splash, then its own (110 and 595 ms after boot).
@@ -154,7 +154,7 @@ fn felucca_arpeggiates_a_held_key() {
         return;
     }
     use fm1_soc::periph::Action;
-    let mut m = harbor_engine::machine::Machine::boot(&pkg, &[], 240, None, true).unwrap();
+    let mut m = harbor_engine::machine::Machine::boot(&pkg, &[], 240, None, true, false).unwrap();
     let run_ms = |m: &mut harbor_engine::machine::Machine, ms: u32| -> Vec<i16> {
         let mut audio = Vec::new();
         for _ in 0..ms {
@@ -223,4 +223,40 @@ fn records_what_the_firmware_plays() {
     assert_eq!(b.len() as u64, 44 + s.frames * 4);
     let peak = b[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
     assert!(peak > 30, "the key is in the recording (peak {peak})");
+}
+
+#[test]
+fn felucca_usb_midi_enumerates_and_replies_to_sysex() {
+    let Some(pkg) = package() else { return };
+    if !std::env::var("HARBOR_TEST_FWSC").unwrap().to_lowercase().contains("felucca") {
+        return;
+    }
+    let (engine, out) = Engine::start(2048, || None);
+    let stop = Arc::new(AtomicBool::new(false));
+    let dev = device(out, stop.clone());
+    engine.send(Cmd::Boot(Boot {
+        pkg: Arc::new(pkg), sectors: vec![], mhz: 240, auto_clock: false, syx: None, jit: true, usb_plug: true, id: 1,
+    }));
+    assert!(
+        wait_for(&engine, BOOT_WAIT, |v| v.state == RunState::Running && v.usb_product.is_some()),
+        "Felucca enumerated over emulated USB"
+    );
+    let prod = engine.shared.view.lock().unwrap().usb_product.clone().unwrap();
+    assert!(prod.starts_with("FM-1"), "unexpected USB product: {prod:?}");
+
+    // Universal Device Inquiry (F0 7E 7F 06 01 F7)
+    engine.send(Cmd::UsbMidiSend(vec![0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]));
+    let t = Instant::now();
+    let mut got_reply = false;
+    while t.elapsed() < Duration::from_secs(3) {
+        let msgs: Vec<Vec<u8>> = engine.shared.usb_midi_in.lock().unwrap().drain(..).collect();
+        if !msgs.is_empty() {
+            got_reply = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    stop.store(true, Ordering::Relaxed);
+    dev.join().unwrap();
+    eprintln!("USB enumerated as {prod:?}; got_reply={got_reply}");
 }

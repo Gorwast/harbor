@@ -254,6 +254,7 @@ fun OverflowMenu(
     onPanelColors: (() -> Unit)? = null,
     onMidiLearn: (() -> Unit)? = null,
     onCompanion: (() -> Unit)? = null,
+    onEditor: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -266,6 +267,7 @@ fun OverflowMenu(
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; go(s) })
             }
             HorizontalDivider(color = Tokens.line.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
+            if (onEditor != null) DropdownMenuItem(text = { Text("Sound editor…", color = Tokens.amberHi) }, onClick = { open = false; onEditor() })
             if (onCompanion != null) DropdownMenuItem(text = { Text("Studio & FM-1…", color = Tokens.amberHi) }, onClick = { open = false; onCompanion() })
             if (onMidiLearn != null) DropdownMenuItem(text = { Text("MIDI learn") }, onClick = { open = false; onMidiLearn() })
             if (onPanelColors != null) DropdownMenuItem(text = { Text("Panel colours…") }, onClick = { open = false; onPanelColors() })
@@ -399,7 +401,10 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     }
                     Rec(ui, panel.harbor)
                     StatusChipsCompact(ui, go)
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true })
+                    val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
+                        e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
+                    }
+                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true }, openDockedEditor)
                 }
             }
             if ((mode == LayoutMode.Medium || mode == LayoutMode.Expanded) && !performance) {
@@ -411,7 +416,10 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     Rec(ui, panel.harbor)
                     Spacer(Modifier.width(6.dp))
                     StatusChips(ui, go)
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true })
+                    val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
+                        e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
+                    }
+                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true }, openDockedEditor)
                 }
             }
             if (performance && mode != LayoutMode.CompactLandscape) {
@@ -961,7 +969,10 @@ private fun CompactLandscapePanel(
                     Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FirmwareTitle(ui, go, Modifier.weight(1f))
-                            OverflowMenu(go, { setPerformance(true) }, onPanelColors, onMidiLearn, onCompanion)
+                            val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
+                                e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
+                            }
+                            OverflowMenu(go, { setPerformance(true) }, onPanelColors, onMidiLearn, onCompanion, openDockedEditor)
                         }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 2.dp),

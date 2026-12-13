@@ -38,6 +38,8 @@ import com.markwhite.harbor.ui.panel.withKeysColor
 import com.markwhite.harbor.ui.screens.AboutScreen
 import com.markwhite.harbor.ui.screens.AudioScreen
 import com.markwhite.harbor.ui.screens.ControlsScreen
+import com.markwhite.harbor.ui.screens.EditorRequest
+import com.markwhite.harbor.ui.screens.EditorScreen
 import com.markwhite.harbor.ui.screens.HelpScreen
 import com.markwhite.harbor.ui.screens.LibraryScreen
 import com.markwhite.harbor.ui.screens.LibraryTab
@@ -49,7 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-enum class Screen { Play, Library, Recordings, Storage, Saves, Midi, Audio, Controls, Help, About, Settings }
+enum class Screen { Play, Library, Recordings, Storage, Saves, Midi, Audio, Controls, Help, About, Settings, Editor }
 
 /** What every screen reads, gathered from the app's flows once per recomposition. */
 data class UiState(
@@ -64,6 +66,7 @@ data class UiState(
     val bufferMode: BufferMode,
     val recording: Boolean,
     val go: (Screen) -> Unit,
+    val openEditor: (EditorRequest) -> Unit = {},
 ) {
     val title: String get() = docked?.let { it.entry?.title ?: it.pkg.title } ?: "Nothing docked"
     val shortName: String get() = docked?.let { it.entry?.name ?: it.pkg.name } ?: "Harbor"
@@ -89,10 +92,15 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     }
 
     val stack = remember { mutableStateListOf(Screen.Play) }
+    var editorRequest by remember { mutableStateOf<EditorRequest?>(null) }
     val current = stack.last()
     fun go(screen: Screen) {
         if (screen == Screen.Play) { stack.clear(); stack.add(Screen.Play) }
         else if (current != screen) stack.add(screen)
+    }
+    fun openEditor(req: EditorRequest) {
+        editorRequest = req
+        go(Screen.Editor)
     }
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     BackHandler(enabled = stack.size > 1) { back() }
@@ -114,7 +122,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     val studioRec by app.studio.state.collectAsState()
     val connected = sources.filter { it.enabled && it.connected }
     val ui = UiState(phase, docked, harbor.status, save, activity, connected.size + clients, connected.map { it.name } + List(clients) { "An app on this phone" },
-        usbHint, buffer, recording != null || studioRec.active, ::go)
+        usbHint, buffer, recording != null || studioRec.active, ::go, ::openEditor)
 
     val finishId by s.finish.collectAsState()
     val caseColorArgb by s.caseColor.collectAsState()
@@ -182,7 +190,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     LaunchedEffect(bars) { onPerformance(bars) }
     // tablet landscape with the pane hidden is for playing: big keys, no rail (the menu still goes everywhere)
     val bigKeys = mode == LayoutMode.Expanded && current == Screen.Play && !s.tabletPane.collectAsState().value
-    val rail = (mode == LayoutMode.Medium || mode == LayoutMode.Expanded) && !performance && !bigKeys
+    val rail = (mode == LayoutMode.Medium || mode == LayoutMode.Expanded) && !performance && !bigKeys && current != Screen.Editor
 
     Scaffold(snackbarHost = {
         SnackbarHost(snackbar) { data ->
@@ -225,6 +233,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
                     Screen.Help -> HelpScreen(::back)
                     Screen.About -> AboutScreen(app, ::back)
                     Screen.Settings -> SettingsHub(::go, ::back)
+                    Screen.Editor -> editorRequest?.let { req -> EditorScreen(app, req, onClose = ::back) } ?: back()
                 }
             }
         }

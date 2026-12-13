@@ -240,11 +240,14 @@ class Harbor(
             }
         }
 
+    @Volatile private var usbPlugged = false
+
     /**
-     * Boot a kept package with its saved flash, at its remembered clock. [flushFirst]: store the
-     * running firmware's flash before replacing it (false when its save was just replaced).
+     * Dock and boot [pkg]. [syx]: a DX7 32-voice bank to load into stock firmware before it runs.
+     * [flushFirst]: save the running firmware's flash before replacing it (false when its save was just replaced).
+     * [usbPlug]: attach the emulated USB-MIDI host at boot (used for in-app firmware editors).
      */
-    fun boot(pkg: InstalledPackage, syx: ByteArray? = null, flushFirst: Boolean = true) {
+    fun boot(pkg: InstalledPackage, syx: ByteArray? = null, flushFirst: Boolean = true, usbPlug: Boolean = false) {
         ensureStarted()
         scope.launch {
             if (flushFirst) flushSave()
@@ -252,6 +255,7 @@ class Harbor(
             val sectors = withContext(Dispatchers.IO) { saves.read(pkg.sha) }
             val id = bootIds.incrementAndGet()
             currentBoot = id
+            usbPlugged = usbPlug
             lastFlashRevision = -1
             lastClockSteps = 0
             _docked.value = Docked(pkg, catalog.byId(pkg.catalogId))
@@ -266,15 +270,23 @@ class Harbor(
             bootStartedMs = System.currentTimeMillis()
             runningSinceMs = 0
             lastState = RunState.Idle
-            EventLog.i("boot #$id ${pkg.title} (${pkg.sha.take(12)}): $mhz MHz${if (auto) " auto" else ""}, " +
+            EventLog.i("boot #$id ${pkg.title} (${pkg.sha.take(12)}): $mhz MHz${if (auto) " auto" else ""}" +
+                "${if (usbPlug) " usb" else ""}, " +
                 "${sectors?.let { it.size / 4100 } ?: 0} saved sectors${if (syx != null) ", with .syx" else ""}")
-            NativeEngine.boot(bytes, sectors, mhz, auto, syx, true, id)
+            NativeEngine.boot(bytes, sectors, mhz, auto, syx, true, usbPlug, id)
         }
+    }
+
+    /** Ensure the docked firmware is running with [enableUsb] virtual USB-MIDI attached (reboots preserving flash if needed). */
+    fun ensureUsbPlugged(enableUsb: Boolean) {
+        val cur = _docked.value ?: return
+        if (usbPlugged == enableUsb && _phase.value == Phase.Running) return
+        boot(cur.pkg, flushFirst = true, usbPlug = enableUsb)
     }
 
     /** Restart the docked firmware from its saved flash. */
     fun restart() {
-        _docked.value?.let { boot(it.pkg) }
+        _docked.value?.let { boot(it.pkg, usbPlug = usbPlugged) }
     }
 
     // --------------------------------------------------------------------------------- panel

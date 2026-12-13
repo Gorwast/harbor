@@ -18,6 +18,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -102,6 +104,12 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
     var usbGuide by remember { mutableStateOf(false) }
     var scan by remember { mutableStateOf(false) }
     var mappingSourceKey by remember { mutableStateOf<String?>(null) }
+    var showEditorPicker by remember { mutableStateOf(false) }
+    var showCustomUrl by remember { mutableStateOf(false) }
+    var customUrlInput by remember { mutableStateOf("https://") }
+    var pendingTrustUrl by remember { mutableStateOf<String?>(null) }
+    val catalog by app.catalog.entries.collectAsState()
+    val editorEntries = remember(catalog) { catalog.firmwares.filter { !it.editor.isNullOrBlank() } }
     var now by remember { mutableLongStateOf(System.nanoTime()) }
     // the activity dots: refresh the sources' last-message times a few times a second
     LaunchedEffect(Unit) { while (true) { midi.publish(); now = System.nanoTime(); delay(120) } }
@@ -142,6 +150,13 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (fm1Name != null) Tokens.green else Tokens.dim,
             )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilledTonalButton(
+                    enabled = fm1Name != null || editorEntries.isNotEmpty(),
+                    onClick = { showEditorPicker = true },
+                ) { Text(if (fm1Name != null) "Sound editor for FM-1…" else "Firmware sound editors…") }
+                OutlinedButton(onClick = { showCustomUrl = true }) { Text("Custom editor URL…") }
+            }
             Choice(
                 "Keybed routing",
                 MidiOutMode.entries.map { it to it.shortLabel },
@@ -213,6 +228,95 @@ fun MidiScreen(app: HarborApp, ui: UiState, onBack: () -> Unit) {
     val activeSource = mappingSourceKey?.let { key -> sources.firstOrNull { it.key == key } }
     if (activeSource != null) {
         DeviceMappingSheet(midi, activeSource) { mappingSourceKey = null }
+    }
+    if (showEditorPicker) {
+        AlertDialog(
+            onDismissRequest = { showEditorPicker = false },
+            title = { Text("Firmware sound editors") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.height(340.dp),
+                ) {
+                    items(editorEntries.size) { idx ->
+                        val e = editorEntries[idx]
+                        val url = e.editor ?: return@items
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showEditorPicker = false
+                                    ui.openEditor(EditorRequest(e.id, e.name, url, preferPhysical = fm1Name != null))
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(e.name, style = MaterialTheme.typography.titleSmall)
+                                Text(e.author, style = MaterialTheme.typography.bodySmall, color = Tokens.dim)
+                            }
+                            if (app.editors.isSaved(e.id)) {
+                                Text("Offline", style = MaterialTheme.typography.labelSmall, color = Tokens.amberHi)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showEditorPicker = false }) { Text("Close") } },
+        )
+    }
+    if (showCustomUrl) {
+        AlertDialog(
+            onDismissRequest = { showCustomUrl = false },
+            title = { Text("Open custom editor URL") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter the HTTPS URL of an FM-1 Web MIDI editor. Harbor will ask you to confirm before granting it MIDI/SysEx access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Tokens.dim,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = customUrlInput,
+                        onValueChange = { customUrlInput = it },
+                        singleLine = true,
+                        label = { Text("Editor URL") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = customUrlInput.trim().startsWith("https://"),
+                    onClick = {
+                        val trimmed = customUrlInput.trim()
+                        showCustomUrl = false
+                        pendingTrustUrl = trimmed
+                    },
+                ) { Text("Next", color = Tokens.amberHi) }
+            },
+            dismissButton = { TextButton(onClick = { showCustomUrl = false }) { Text("Cancel") } },
+        )
+    }
+    pendingTrustUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { pendingTrustUrl = null },
+            title = { Text("Allow MIDI & SysEx access?") },
+            text = {
+                Text(
+                    "Grant $url access to Harbor's MIDI/SysEx bridge? Only proceed if you trust this editor — SysEx can modify patches and device memory.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val u = url
+                    pendingTrustUrl = null
+                    val id = "custom_" + com.markwhite.harbor.data.EditorStore.safeId(u).take(32)
+                    ui.openEditor(EditorRequest(id, "Custom editor", u, preferPhysical = fm1Name != null))
+                }) { Text("Trust & open", color = Tokens.amberHi) }
+            },
+            dismissButton = { TextButton(onClick = { pendingTrustUrl = null }) { Text("Cancel") } },
+        )
     }
 }
 

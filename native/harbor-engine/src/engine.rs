@@ -74,6 +74,8 @@ pub enum Cmd {
     Record(Option<Tap>),
     /// Switch CPU core affinity (`true`: prime cores only; `false`: big + prime cores).
     PinPrime(bool),
+    /// Send a complete MIDI or SysEx message over the emulated USB-MIDI bus.
+    UsbMidiSend(Vec<u8>),
 }
 
 pub struct Boot {
@@ -83,6 +85,8 @@ pub struct Boot {
     pub auto_clock: bool,
     pub syx: Option<Vec<u8>>,
     pub jit: bool,
+    /// Attach the emulated USB-MIDI host at boot (required for in-app firmware editors).
+    pub usb_plug: bool,
     /// The app's id for this boot, echoed in the view.
     pub id: u64,
 }
@@ -150,6 +154,8 @@ pub struct View {
     /// Diagnostic notices (firmware internal resets, cpu1 release, console output, unknown MMIO).
     pub diag_rev: u64,
     pub diagnostic: String,
+    /// USB product name once the emulated USB-MIDI device enumerates, or `None`.
+    pub usb_product: Option<String>,
 }
 
 impl Default for View {
@@ -177,6 +183,7 @@ impl Default for View {
             lead: 0,
             diag_rev: 0,
             diagnostic: String::new(),
+            usb_product: None,
         }
     }
 }
@@ -205,6 +212,8 @@ impl AudioClock {
 pub struct Shared {
     pub view: Mutex<View>,
     pub lcd: Mutex<LcdFrame>,
+    /// Complete MIDI/SysEx messages received from the firmware over emulated USB-MIDI.
+    pub usb_midi_in: Mutex<VecDeque<Vec<u8>>>,
     pub clock: AudioClock,
     pub lead: AtomicUsize,
     /// Mirrors `lcd.rev` so the UI thread skips locking `lcd` when the screen didn't change.
@@ -248,6 +257,7 @@ impl Engine {
         let shared = Arc::new(Shared {
             view: Mutex::new(View::default()),
             lcd: Mutex::new(LcdFrame::default()),
+            usb_midi_in: Mutex::new(VecDeque::new()),
             clock: AudioClock::default(),
             lead: AtomicUsize::new(lead.clamp(64, RING / 2)),
             lcd_rev: AtomicU64::new(0),
@@ -400,6 +410,7 @@ struct Running {
     boot_id: u64,
     /// the clock the boot asked for (automatic steps go down from it)
     auto: bool,
+    usb_plug: bool,
     seconds: u32,
     slow: u32,
     flash_rev_seen: u32,
@@ -444,7 +455,7 @@ fn run(
     let report_frames = RATE as u64 * REPORT_EVERY.as_millis() as u64 / 1000;
 
     let boot = |b: &Boot, mhz: u32, sectors: &[Sector], pot: u16| -> Result<Machine, String> {
-        let mut m = Machine::boot(&b.pkg, sectors, mhz, b.syx.as_deref(), b.jit)?;
+        let mut m = Machine::boot(&b.pkg, sectors, mhz, b.syx.as_deref(), b.jit, b.usb_plug)?;
         if m.board() == Board::Fm1 {
             m.soc.periph.apply(&Action::Adc { ch: 4, value: pot });
         }
@@ -465,7 +476,9 @@ fn run(
                     v.auto_clock = b.auto_clock;
                     v.speed = 0.0;
                     v.late = 0;
+                    v.usb_product = None;
                     due.clear();
+                    shared.usb_midi_in.lock().unwrap().clear();
                     flash_revision += 1;
                     v.flash = Flash { boot_id: b.id, revision: flash_revision, sectors: b.sectors.clone() };
                     match result {
@@ -477,7 +490,8 @@ fn run(
                             v.jit = m.jit();
                             let rev = m.soc.flash.revision;
                             r = Some(Running {
-                                m, pkg: b.pkg.clone(), boot_id: b.id, auto: b.auto_clock, seconds: 0, slow: 0,
+                                m, pkg: b.pkg.clone(), boot_id: b.id, auto: b.auto_clock, usb_plug: b.usb_plug,
+                                seconds: 0, slow: 0,
                                 flash_rev_seen: rev, flash_quiet_since: Instant::now(), published_rev: rev,
                                 cpu1_logged: false, console_seen: 0, resets_seen: 0, unknown_seen: 0, lcd_soc_rev: u32::MAX,
                             });
@@ -495,9 +509,11 @@ fn run(
                 Cmd::Unload => {
                     r = None;
                     due.clear();
+                    shared.usb_midi_in.lock().unwrap().clear();
                     let mut v = shared.view.lock().unwrap();
                     v.state = RunState::Idle;
                     v.leds = [0.0; 41];
+                    v.usb_product = None;
                 }
                 Cmd::Key { id, down } => apply(&mut r, Action::Key { id, down }),
                 Cmd::Enc { enc, clicks } => apply(&mut r, Action::Enc { enc, clicks }),
@@ -539,6 +555,11 @@ fn run(
                 Cmd::PinPrime(prime) => {
                     if let Some(pin) = on_pin.as_mut() {
                         pin(prime);
+                    }
+                }
+                Cmd::UsbMidiSend(msg) => {
+                    if let Some(rr) = r.as_mut().filter(|r| r.usb_plug) {
+                        rr.m.soc.usb.midi_send(&msg);
                     }
                 }
             }
@@ -600,6 +621,18 @@ fn run(
             };
             let t0 = Instant::now();
             rr.m.run(chunk);
+            if rr.usb_plug {
+                let msgs = rr.m.soc.usb.midi_take();
+                if !msgs.is_empty() {
+                    let mut q = shared.usb_midi_in.lock().unwrap();
+                    for msg in msgs {
+                        if q.len() >= 512 {
+                            q.pop_front();
+                        }
+                        q.push_back(msg);
+                    }
+                }
+            }
             let throttle = f32::from_bits(shared.throttle.load(Ordering::Relaxed));
             if throttle > 0.0 {
                 std::thread::sleep(t0.elapsed().mul_f32(throttle));
@@ -719,6 +752,12 @@ fn run(
             v.midi_dropped = rr.m.soc.periph.midi_dropped();
             v.midi_in = midi_in;
             v.lead = lead;
+            if rr.usb_plug {
+                let prod = rr.m.soc.usb.product();
+                if v.usb_product.as_deref() != prod {
+                    v.usb_product = prod.map(str::to_owned);
+                }
+            }
             if rr.m.halted && v.state != RunState::Halted {
                 v.state = RunState::Halted;
                 v.error = rr.m.fault.clone();
@@ -789,7 +828,7 @@ fn run(
 fn reclock(shared: &Shared, rr: &mut Running, mhz: u32, pot: u16, due: &mut VecDeque<Midi>, revision: &mut u64) {
     let sectors = rr.m.changed_sectors();
     let jit = rr.m.jit();
-    match Machine::boot(&rr.pkg, &sectors, mhz, None, jit) {
+    match Machine::boot(&rr.pkg, &sectors, mhz, None, jit, rr.usb_plug) {
         Ok(mut m) => {
             if m.board() == Board::Fm1 {
                 m.soc.periph.apply(&Action::Adc { ch: 4, value: pot });
@@ -860,7 +899,7 @@ mod tests {
         let sectors = vec![Sector { at: 0x1000, data: vec![7; 4096] }];
         engine.send(Cmd::Boot(Boot {
             pkg: Arc::new(vec![0; 960]), sectors: sectors.clone(), mhz: 240, auto_clock: true,
-            syx: None, jit: false, id: 9,
+            syx: None, jit: false, usb_plug: false, id: 9,
         }));
         std::thread::sleep(Duration::from_millis(50));
         let v = engine.shared.view.lock().unwrap();
@@ -897,6 +936,7 @@ mod tests {
         let shared = Arc::new(Shared {
             view: Mutex::new(View::default()),
             lcd: Mutex::new(LcdFrame::default()),
+            usb_midi_in: Mutex::new(VecDeque::new()),
             clock: AudioClock::default(),
             lead: AtomicUsize::new(8),
             lcd_rev: AtomicU64::new(0),

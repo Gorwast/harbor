@@ -19,8 +19,24 @@ object NativeEngine {
     @JvmStatic external fun restartAudio(leadFrames: Int, lowLatency: Boolean)
 
     /** Boot a package. [sectors]: the sector store from [flashSectors] or a save, or null. */
-    @JvmStatic external fun boot(pkg: ByteArray, sectors: ByteArray?, mhz: Int, autoClock: Boolean, syx: ByteArray?, jit: Boolean, id: Long)
+    @JvmStatic external fun boot(
+        pkg: ByteArray,
+        sectors: ByteArray?,
+        mhz: Int,
+        autoClock: Boolean,
+        syx: ByteArray?,
+        jit: Boolean,
+        usbPlug: Boolean,
+        id: Long,
+    )
     @JvmStatic external fun unload()
+
+    /** Send a complete MIDI or SysEx message over the emulated USB-MIDI bus. */
+    @JvmStatic external fun usbMidiSend(data: ByteArray)
+    /** Drain complete MIDI/SysEx messages received from the firmware over emulated USB-MIDI, or null. */
+    @JvmStatic external fun usbMidiPoll(): Array<ByteArray>?
+    /** USB product name once the emulated USB-MIDI device enumerates (e.g. "FM-1_916"), or null. */
+    @JvmStatic external fun usbProduct(): String?
 
     @JvmStatic external fun key(id: Int, down: Boolean)
     @JvmStatic external fun enc(enc: Int, clicks: Int)

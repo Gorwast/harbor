@@ -257,7 +257,7 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_restartAudi
 #[no_mangle]
 pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_boot(
     mut env: JNIEnv, _: JClass, pkg: JByteArray, sectors: JByteArray, mhz: jint, auto_clock: jboolean,
-    syx: JByteArray, jit: jboolean, id: jlong,
+    syx: JByteArray, jit: jboolean, usb_plug: jboolean, id: jlong,
 ) {
     let pkg = bytes(&env, &pkg);
     let sectors = match savefile::sectors_from_bytes(&bytes(&env, &sectors)) {
@@ -267,8 +267,61 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_boot(
     let syx = (!syx.is_null()).then(|| bytes(&env, &syx));
     if let Some(h) = host().as_mut() {
         h.engine.send(Cmd::Boot(Boot {
-            pkg: Arc::new(pkg), sectors, mhz: mhz as u32, auto_clock: auto_clock != 0, syx, jit: jit != 0, id: id as u64,
+            pkg: Arc::new(pkg), sectors, mhz: mhz as u32, auto_clock: auto_clock != 0, syx,
+            jit: jit != 0, usb_plug: usb_plug != 0, id: id as u64,
         }));
+    }
+}
+
+/// Send a complete MIDI or SysEx message over the emulated USB-MIDI bus.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbMidiSend(
+    env: JNIEnv, _: JClass, data: JByteArray,
+) {
+    let msg = bytes(&env, &data);
+    if msg.is_empty() {
+        return;
+    }
+    if let Some(h) = host().as_ref() {
+        h.engine.send(Cmd::UsbMidiSend(msg));
+    }
+}
+
+/// Drain complete MIDI/SysEx messages received from the firmware over emulated USB-MIDI.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbMidiPoll(
+    mut env: JNIEnv, _: JClass,
+) -> jobjectArray {
+    let Some(s) = shared() else { return std::ptr::null_mut() };
+    let msgs: Vec<Vec<u8>> = {
+        let mut q = s.usb_midi_in.lock().unwrap_or_else(|e| e.into_inner());
+        if q.is_empty() {
+            return std::ptr::null_mut();
+        }
+        q.drain(..).collect()
+    };
+    let Ok(cls) = env.find_class("[B") else { return std::ptr::null_mut() };
+    let Ok(arr) = env.new_object_array(msgs.len() as i32, cls, JObject::null()) else {
+        return std::ptr::null_mut();
+    };
+    for (i, msg) in msgs.iter().enumerate() {
+        if let Ok(ba) = env.byte_array_from_slice(msg) {
+            let _ = env.set_object_array_element(&arr, i as i32, ba);
+        }
+    }
+    arr.into_raw()
+}
+
+/// The emulated USB device's product name once enumerated (e.g. "FM-1_916"), or null.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbProduct(
+    env: JNIEnv, _: JClass,
+) -> jstring {
+    let Some(s) = shared() else { return std::ptr::null_mut() };
+    let prod = s.view.lock().unwrap_or_else(|e| e.into_inner()).usb_product.clone();
+    match prod {
+        Some(p) => env.new_string(p).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        None => std::ptr::null_mut(),
     }
 }
 

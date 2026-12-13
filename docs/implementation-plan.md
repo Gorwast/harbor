@@ -306,6 +306,30 @@ engineering milestones and risks.
     long-press Quick-Switch on the Play title, safe keep-save vs. delete-save firmware removal,
     direct shortcuts in `OverflowMenu` / `AudioScreen` / `SettingsHub`, and unit tests in
     `LibraryStorageTest.kt`.
+- [x] In-app Firmware Audio Editors (Emulator + Physical FM-1 + Offline Mirror, branch `feat/firmware-editors`, 2026-12-11):
+  - **Native USB-MIDI (`harbor-engine`, `harbor-jni`, `harbor-bench`)**: wired `fm1-soc`'s Mentor
+    MUSB USB-MIDI host (`soc.usb_plug()`, `midi_send`, `midi_take`, `product()`) through
+    `Machine::boot(..., usb_plug)`, `Cmd::UsbMidiSend`, bounded `Shared.usb_midi_in`, JNI
+    `usbMidiSend`/`usbMidiPoll`/`usbProduct`, `Harbor.ensureUsbPlugged`, `harbor-bench --usb`,
+    and a real Felucca USB-MIDI test in `tests/firmware.rs`.
+  - **Catalog & Physical FM-1 SysEx (`Catalog.kt`, `MidiHub.kt`)**: propagated `editor` and `ident`
+    URLs from `hub-catalog.json` (20+ community editors plus `https://fm1-editor.com/` for M-VAVE
+    stock), and added targeted raw SysEx routing (`setEditorDevice`, `sendToDevice` with 1024-byte
+    chunking + pacing, bypassing emulator UART while active).
+  - **Offline Mirror (`EditorStore.kt`, `StorageSummary.kt`, `StorageTab.kt`)**: added on-demand
+    HTML/CSS/JS asset mirroring + runtime asset capture in `filesDir/editors/<id>/`, served over
+    `https://editors.harbor.local/` via `androidx.webkit` `WebViewAssetLoader`, with storage
+    accounting and cleanup in the Storage tab.
+  - **WebView Editor & Unified Web MIDI Shim (`editor_midi_shim.js`, `EditorMidiBridge.kt`,
+    `EditorScreen.kt`)**: injected W3C `navigator.requestMIDIAccess` polyfill scoped to trusted
+    origins, full-screen editor with `Emulator | FM-1` switcher, Save/Sync offline controls,
+    collapsible 1-octave audition mini-keyboard, SAF file upload/blob download, `RECORD_AUDIO`
+    capture support, physical FM-1 installer/flasher navigation guard, custom editor URL trust
+    prompt, and entry points from `PlayScreen`, `LibraryScreen`, and `MidiScreen`.
+  - Verified with `cargo test --release -p harbor-engine` (30 passed), `cargo check -p harbor-bench
+    -p harbor-jni`, `./gradlew testDebugUnitTest assembleDebug` (including `EditorSupportTest`).
+    Pending on-device testing: Felucca/SLOOP/zp12 live editing on phone (emulator + physical FM-1
+    over USB-C OTG), Airplane Mode offline verification, and `harbor-bench --usb` CPU delta.
 
 ---
 

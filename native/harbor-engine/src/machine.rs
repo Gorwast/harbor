@@ -59,7 +59,15 @@ pub struct Machine {
 impl Machine {
     /// Boot `pkg` at `mhz`, restore `sectors` over its flash, then import a DX7 `syx` bank
     /// (stock firmware only) so its voices count as changed sectors and get saved.
-    pub fn boot(pkg: &[u8], sectors: &[Sector], mhz: u32, syx: Option<&[u8]>, jit: bool) -> Result<Self, String> {
+    /// When `usb_plug` is true, attaches the emulated USB host so USB-MIDI firmwares enumerate.
+    pub fn boot(
+        pkg: &[u8],
+        sectors: &[Sector],
+        mhz: u32,
+        syx: Option<&[u8]>,
+        jit: bool,
+        usb_plug: bool,
+    ) -> Result<Self, String> {
         validate_sectors(sectors)?;
         let st = std::panic::catch_unwind(|| fm1_soc::stock_from_package(pkg, None))
             .map_err(|_| "malformed firmware package".to_owned())??;
@@ -73,6 +81,9 @@ impl Machine {
         soc.write32(params, params + 0x40);
         cpu.regs[0] = fm1_soc::stock_boot(&mut soc, &st.flash, params, st.board);
         soc.sfc_boot(st.key, st.app_end);
+        if usb_plug {
+            soc.usb_plug();
+        }
         let flash0 = soc.flash.mem.clone();
         restore_flash(&mut soc, sectors);
         if let Some(bank) = syx {
@@ -218,8 +229,8 @@ mod tests {
 
     #[test]
     fn a_malformed_package_is_an_error_not_a_panic() {
-        assert!(Machine::boot(&[0u8; 100], &[], 240, None, false).is_err());
-        assert!(Machine::boot(&vec![0x42u8; 960], &[], 240, None, false).is_err());
+        assert!(Machine::boot(&[0u8; 100], &[], 240, None, false, false).is_err());
+        assert!(Machine::boot(&vec![0x42u8; 960], &[], 240, None, false, false).is_err());
     }
 
     #[test]
