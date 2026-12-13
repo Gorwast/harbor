@@ -235,6 +235,11 @@ class Settings(context: Context) {
     val autoSyncClockOnRecord: StateFlow<Boolean> = _autoSyncClockOnRecord
     fun setAutoSyncClockOnRecord(v: Boolean) { prefs.edit { putBoolean("autoSyncClockOnRecord", v) }; _autoSyncClockOnRecord.value = v }
 
+    /** Splice out short (2..32 frame) exact-zero USB audio underrun gaps on physical FM-1 capture. */
+    private val _usbGapRepair = flow { prefs.getBoolean("usbGapRepair", true) }
+    val usbGapRepair: StateFlow<Boolean> = _usbGapRepair
+    fun setUsbGapRepair(v: Boolean) { prefs.edit { putBoolean("usbGapRepair", v) }; _usbGapRepair.value = v }
+
     /** Optional user-pinned MIDI device key treated as physical FM-1 hardware regardless of USB name. */
     private val _fm1DeviceKey = flow { prefs.getString("fm1DeviceKey", null) }
     val fm1DeviceKey: StateFlow<String?> = _fm1DeviceKey

@@ -106,7 +106,11 @@ fun Fm1CompanionSheetContent(
     val bpm by app.settings.midiClockBpm.collectAsState()
     val recSource by app.settings.recordSource.collectAsState()
     val autoSyncClock by app.settings.autoSyncClockOnRecord.collectAsState()
+    val usbGapRepair by app.settings.usbGapRepair.collectAsState()
     val studioState by app.studio.state.collectAsState()
+    val probedDiag = androidx.compose.runtime.remember(studioState.active, studioState.hwDiagnostics, fm1Name) {
+        studioState.hwDiagnostics.ifBlank { app.studio.hardware.probeInputDiagnostics() }
+    }
     val harborRec by app.harbor.recording.collectAsState()
     val docked by app.harbor.docked.collectAsState()
 
@@ -221,6 +225,17 @@ fun Fm1CompanionSheetContent(
                     autoSyncClock,
                     "Starts & stops 24 PPQN Clock + Transport automatically when recording",
                     app.settings::setAutoSyncClockOnRecord,
+                )
+                SwitchRow(
+                    "USB zero-gap repair",
+                    usbGapRepair,
+                    "Splices short USB packet zero-pad bursts (turn off to A/B test raw USB audio)",
+                    app.settings::setUsbGapRepair,
+                )
+                Text(
+                    "USB audio: $probedDiag",
+                    style = Mono,
+                    color = Tokens.dim,
                 )
             }
         }

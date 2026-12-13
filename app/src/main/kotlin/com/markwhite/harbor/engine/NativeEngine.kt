@@ -90,6 +90,21 @@ object NativeEngine {
     @JvmStatic external fun savePeekHash(data: ByteArray): String?
     @JvmStatic external fun jitAvailable(): Boolean
 
+    /** Start direct USB Audio Class 1 isochronous capture on [usbFd] into [wavFd] (detaches/closes [wavFd]). */
+    @JvmStatic external fun usbAudioStart(
+        usbFd: Int,
+        wavFd: Int,
+        endpoint: Int,
+        maxPacketSize: Int,
+        sampleRate: Int,
+        channels: Int,
+        sampleBytes: Int,
+    ): Boolean
+    /** Fill [out] (len >= 6): `[running, frames, peakI16, packetsOk, packetsEmpty, packetsErr]`. */
+    @JvmStatic external fun usbAudioStats(out: LongArray)
+    /** Stop direct UAC1 capture, patch WAV header, return `[frames, ok, empty, err]` or null. */
+    @JvmStatic external fun usbAudioStop(): LongArray?
+
     const val LCD_SIZE = 240
     const val STATUS_FIELDS = 26
 }

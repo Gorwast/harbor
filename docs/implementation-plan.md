@@ -330,6 +330,22 @@ engineering milestones and risks.
     -p harbor-jni`, `./gradlew testDebugUnitTest assembleDebug` (including `EditorSupportTest`).
     Pending on-device testing: Felucca/SLOOP/zp12 live editing on phone (emulator + physical FM-1
     over USB-C OTG), Airplane Mode offline verification, and `harbor-bench --usb` CPU delta.
+- [x] Direct USB Audio Class 1 (`usbdevfs`) hardware FM-1 capture (2026-12-12):
+  - **Root cause found on Pixel 7 Pro**: Android's `AudioFlinger` USB Audio HAL forced 48 kHz
+    capture on SLOOP v2.8.5 (triggering 8–10 frame USB zero-pad underruns every 4–5 ms, producing
+    a 200 Hz robotic chop raw or pitch wobble when spliced) and failed on `h1`'s 10-channel
+    44.1 kHz UAC1 stream due to AudioFlinger's 8-channel input ceiling (`FCC_8`).
+  - **Fix (`native/harbor-jni/src/usb_audio.rs`, `UsbAudioCapture.kt`, `HardwareRecorder.kt`,
+    `NativeEngine.kt`, `StudioRecorder.kt`, `Fm1Companion.kt`, `Settings.kt`)**: implemented direct
+    UAC1 isochronous IN capture in Rust via Linux `usbdevfs` URB ring (`USBDEVFS_SUBMITURB` /
+    `USBDEVFS_REAPURBNDELAY` / `USBDEVFS_DISCARDURB`) using Android's `UsbManager` (no root).
+    Claims only the Audio Streaming interface (`subclass 2`, keeping USB-MIDI `subclass 3` active),
+    parses raw UAC1 descriptors, selects native 44.1 kHz (`SET_CUR`), extracts channels 1 & 2
+    master stereo from 1/2/10-channel streams straight to 16-bit WAV, with automatic `AudioRecord`
+    fallback (plus multichannel index-mask support, `UsbZeroGapRepairer`, and live USB audio
+    diagnostics in `Fm1Companion`).
+  - Verified on Pixel 7 Pro with physical FM-1 running `h1` (10-ch 44.1 kHz) and unit tests in
+    `HardwareRecorderRepairTest.kt` (`testDebugUnitTest` + `cargoNdk`).
 
 ---
 

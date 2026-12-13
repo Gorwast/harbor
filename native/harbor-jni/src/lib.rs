@@ -23,6 +23,7 @@ use harbor_engine::Board;
 
 mod audio;
 mod hint;
+mod usb_audio;
 
 struct Host {
     engine: Engine,
@@ -52,6 +53,7 @@ fn update_lead_for_audio(h: &Host) {
 }
 
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
+static USB_AUDIO: Mutex<Option<usb_audio::UsbAudioCapture>> = Mutex::new(None);
 /// Separate handle to `Engine.shared` so high-frequency UI polling (LCD, LEDs, diagnostics) never
 /// contends on the global `HOST` mutex with incoming MIDI or control calls.
 static SHARED: RwLock<Option<Arc<Shared>>> = RwLock::new(None);
@@ -835,4 +837,74 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_savePeekHas
 #[no_mangle]
 pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_jitAvailable(_env: JNIEnv, _: JClass) -> jboolean {
     harbor_engine::machine::jit_usable() as jboolean
+}
+
+// ------------------------------------------------------------------ direct USB Audio (UAC1)
+
+/// Start direct USB Audio Class 1 isochronous IN capture on `usb_fd` into `wav_fd` (takes ownership
+/// of `wav_fd`; does NOT close `usb_fd`). Returns true on success.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioStart(
+    _env: JNIEnv, _: JClass, usb_fd: jint, wav_fd: jint, endpoint: jint, max_packet_size: jint,
+    sample_rate: jint, channels: jint, sample_bytes: jint,
+) -> jboolean {
+    let mut slot = USB_AUDIO.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_some() {
+        return JNI_FALSE;
+    }
+    match usb_audio::start(
+        usb_fd,
+        wav_fd,
+        endpoint as u8,
+        max_packet_size.max(0) as u32,
+        sample_rate.max(8000) as u32,
+        channels.max(1) as u32,
+        sample_bytes.max(2) as u32,
+    ) {
+        Ok(cap) => {
+            *slot = Some(cap);
+            JNI_TRUE
+        }
+        Err(e) => {
+            log::error!("usbAudioStart failed: {e}");
+            JNI_FALSE
+        }
+    }
+}
+
+/// Poll live UAC1 capture stats into `out` (length >= 6):
+/// `[running (0/1), frames, peak_i16, packets_ok, packets_empty, packets_err]`.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioStats(
+    env: JNIEnv, _: JClass, out: jlongArray,
+) {
+    let slot = USB_AUDIO.lock().unwrap_or_else(|e| e.into_inner());
+    let s = slot.as_ref().map(|c| c.stats()).unwrap_or_default();
+    let vals = [
+        s.running as jlong,
+        s.frames as jlong,
+        s.peak as jlong,
+        s.packets_ok as jlong,
+        s.packets_empty as jlong,
+        s.packets_err as jlong,
+    ];
+    let arr = unsafe { jni::objects::JLongArray::from_raw(out) };
+    let _ = env.set_long_array_region(&arr, 0, &vals);
+}
+
+/// Stop direct UAC1 capture, patch WAV header and close `wav_fd`. Returns `[frames, ok, empty, err]`.
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioStop(
+    env: JNIEnv, _: JClass,
+) -> jlongArray {
+    let cap = USB_AUDIO.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(cap) = cap else { return std::ptr::null_mut() };
+    let s = cap.stop();
+    let Ok(arr) = env.new_long_array(4) else { return std::ptr::null_mut() };
+    let _ = env.set_long_array_region(
+        &arr,
+        0,
+        &[s.frames as jlong, s.packets_ok as jlong, s.packets_empty as jlong, s.packets_err as jlong],
+    );
+    arr.into_raw()
 }

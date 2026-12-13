@@ -22,6 +22,8 @@ data class StudioRecordingState(
     val elapsedMs: Long = 0L,
     val hwPeak: Float = 0f,
     val hwInputLabel: String = "USB / Line-in",
+    val hwDiagnostics: String = "",
+    val hwGapsRepaired: Int = 0,
     val error: String? = null,
 )
 
@@ -58,10 +60,16 @@ class StudioRecorder(
                         elapsedMs = hw.elapsedMs,
                         hwPeak = hw.peak,
                         hwInputLabel = hw.inputLabel,
+                        hwDiagnostics = hw.diagnostics,
+                        hwGapsRepaired = hw.gapsRepaired,
                         error = hw.error,
                     )
                 } else if (!cur.active) {
-                    _state.value = cur.copy(hwInputLabel = hw.inputLabel)
+                    _state.value = cur.copy(
+                        hwInputLabel = hw.inputLabel,
+                        hwDiagnostics = hw.diagnostics.ifBlank { cur.hwDiagnostics },
+                        hwGapsRepaired = hw.gapsRepaired,
+                    )
                 }
             }
         }
@@ -109,7 +117,7 @@ class StudioRecorder(
                             midi.startClock(settings.midiClockBpm.value)
                             startedClock = true
                         }
-                        val ok = hardware.start(label = artist, customName = name)
+                        val ok = hardware.start(label = artist, customName = name, repairZeroGaps = settings.usbGapRepair.value)
                         if (ok) {
                             activeSource = RecordSource.Hardware
                             sessionBaseName = name
@@ -140,7 +148,7 @@ class StudioRecorder(
                             harbor.emitEvent(HarborEvent.Message("Couldn't start Harbor stem recording."))
                             return@withLock
                         }
-                        val hwOk = hardware.start(label = artist, customName = "$base (FM-1)")
+                        val hwOk = hardware.start(label = artist, customName = "$base (FM-1)", repairZeroGaps = settings.usbGapRepair.value)
                         if (!hwOk) {
                             harbor.stopRecordingStem()
                             if (startedClock) { midi.stopClock(); startedClock = false }
