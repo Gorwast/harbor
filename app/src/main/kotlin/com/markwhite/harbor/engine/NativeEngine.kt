@@ -104,6 +104,8 @@ object NativeEngine {
     @JvmStatic external fun usbAudioStats(out: LongArray)
     /** Stop direct UAC1 capture, patch WAV header, return `[frames, ok, empty, err]` or null. */
     @JvmStatic external fun usbAudioStop(): LongArray?
+    /** Configure live FM-1 USB audio thru monitoring & real-time Stereo FX bus (gain 0..2, drive 0..1, delayMix 0..0.75). */
+    @JvmStatic external fun setUsbThru(enabled: Boolean, gain: Float, drive: Float, delayMix: Float)
 
     const val LCD_SIZE = 240
     const val STATUS_FIELDS = 26

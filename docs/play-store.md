@@ -29,9 +29,11 @@ what's still to do in the Play Console. Nothing here has been submitted.
   About. The app's name, icon and panel carry no M-VAVE logo or wordmark; "FM-1" and "M-VAVE"
   are used only to say what Harbor plays.
 - **Permissions.** Bluetooth scan is declared `neverForLocation` and asked for only in the pairing
-  sheet, with an explanation first. No location, storage, camera or microphone permissions.
-  Recordings are written through MediaStore into Music/Harbor, which needs no permission for an
-  app's own files (API 29+), and they record the emulator's output, not the microphone.
+  sheet, with an explanation first. `RECORD_AUDIO` is requested only when recording external
+  hardware via the `AudioRecord` fallback (line-in/mic) or when a sampler web editor requests mic
+  input; emulated-only recording writes directly to MediaStore (`Music/Harbor`) with no permission,
+  and direct USB-C FM-1 audio capture uses Android's standard `UsbManager` permission dialog. No
+  location, storage or camera permissions.
 - **Foreground service.** A recording keeps the `mediaPlayback` service running when Harbor goes
   to the background (its notification says it is recording): the synth is still sounding, which
   fits the declared type.

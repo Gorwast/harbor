@@ -53,6 +53,7 @@ mod imp {
 
     pub struct Output {
         out: Arc<Mutex<AudioOut>>,
+        thru: Arc<Mutex<crate::thru::ThruConsumer>>,
         low_latency: bool,
         stream: Option<Stream>,
         /// set by the error callback: the stream is gone
@@ -63,8 +64,8 @@ mod imp {
     }
 
     impl Output {
-        pub fn new(out: Arc<Mutex<AudioOut>>, low_latency: bool) -> Self {
-            Output { out, low_latency, stream: None, dead: Arc::new(AtomicBool::new(false)), opened: Instant::now(), level: 0 }
+        pub fn new(out: Arc<Mutex<AudioOut>>, thru: Arc<Mutex<crate::thru::ThruConsumer>>, low_latency: bool) -> Self {
+            Output { out, thru, low_latency, stream: None, dead: Arc::new(AtomicBool::new(false)), opened: Instant::now(), level: 0 }
         }
 
         /// The stream failed soon after opening: ask for less next time.
@@ -78,6 +79,7 @@ mod imp {
 
         fn open(&mut self) -> Result<Stream, AudioError> {
             let out = self.out.clone();
+            let thru = self.thru.clone();
             let dead = Arc::new(AtomicBool::new(false));
             self.dead = dead.clone();
             let mut rate = 0u32;
@@ -88,6 +90,7 @@ mod imp {
                     _ => (AudioSharingMode::Shared, AudioPerformanceMode::None),
                 };
                 let out = out.clone();
+                let thru = thru.clone();
                 let dead = dead.clone();
                 let mut rate_seen = 0u32;
                 AudioStreamBuilder::new()?
@@ -106,6 +109,9 @@ mod imp {
                         match out.try_lock() {
                             Ok(mut o) => o.render(buf, rate_seen, crate::now_ns()),
                             Err(_) => buf.fill(0.0),
+                        }
+                        if let Ok(mut t) = thru.try_lock() {
+                            t.mix_into(buf, rate_seen);
                         }
                         AudioCallbackResult::Continue
                     }))
@@ -209,7 +215,7 @@ mod imp {
     pub struct Output;
 
     impl Output {
-        pub fn new(_out: Arc<Mutex<AudioOut>>, _low_latency: bool) -> Self { Output }
+        pub fn new(_out: Arc<Mutex<AudioOut>>, _thru: Arc<Mutex<crate::thru::ThruConsumer>>, _low_latency: bool) -> Self { Output }
         pub fn ensure_running(&mut self) {}
         pub fn pause(&mut self) {}
         pub fn is_running(&self) -> bool { false }

@@ -21,6 +21,13 @@ enum class RecordSource(val label: String, val shortLabel: String) {
     Hardware("Physical FM-1 (USB / Line-in)", "HW"),
     StudioBoth("Studio Session (Both + Mix)", "2×"),
 }
+
+/** Primary workflow chosen during first-run setup (can be changed anytime from Settings). */
+enum class UsageMode(val label: String) {
+    Emulator("Phone Synth"),
+    Companion("FM-1 Companion"),
+    Hybrid("Phone + FM-1 Hybrid"),
+}
 enum class LibraryViewMode { List, Grid }
 enum class BufferMode { LowLatency, Stable, Balanced }
 enum class RecordingFormat(val label: String, val ext: String, val mime: String, val nativeCode: Int) {
@@ -239,6 +246,31 @@ class Settings(context: Context) {
     private val _usbGapRepair = flow { prefs.getBoolean("usbGapRepair", true) }
     val usbGapRepair: StateFlow<Boolean> = _usbGapRepair
     fun setUsbGapRepair(v: Boolean) { prefs.edit { putBoolean("usbGapRepair", v) }; _usbGapRepair.value = v }
+
+    private val _usageMode = flow {
+        UsageMode.entries.getOrElse(prefs.getInt("usageMode", 0)) { UsageMode.Emulator }
+    }
+    val usageMode: StateFlow<UsageMode> = _usageMode
+
+    /** Apply a first-run usage preset, aligning default recording source and MIDI routing. */
+    fun applyUsageMode(mode: UsageMode) {
+        prefs.edit { putInt("usageMode", mode.ordinal) }
+        _usageMode.value = mode
+        when (mode) {
+            UsageMode.Emulator -> {
+                setRecordSource(RecordSource.Emulated)
+                setMidiOutMode(MidiOutMode.EmulatedOnly)
+            }
+            UsageMode.Companion -> {
+                setRecordSource(RecordSource.Hardware)
+                setMidiOutMode(MidiOutMode.HardwareOnly)
+            }
+            UsageMode.Hybrid -> {
+                setRecordSource(RecordSource.StudioBoth)
+                setMidiOutMode(MidiOutMode.DualLayered)
+            }
+        }
+    }
 
     /** Optional user-pinned MIDI device key treated as physical FM-1 hardware regardless of USB name. */
     private val _fm1DeviceKey = flow { prefs.getString("fm1DeviceKey", null) }

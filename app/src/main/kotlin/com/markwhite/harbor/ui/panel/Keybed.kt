@@ -105,13 +105,21 @@ val ONE_ROW = listOf(0..26)
  * on a key (also across tiers), holds counted per key so two fingers on one key are one press.
  */
 @Composable
-fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: PanelInput, modifier: Modifier = Modifier) {
+fun Keybed(
+    tiers: List<IntRange>,
+    leds: PanelLeds,
+    prefs: PanelPrefs,
+    input: PanelInput,
+    modifier: Modifier = Modifier,
+    onSlideY: ((Float) -> Unit)? = null,
+) {
     val pressed = remember { mutableStateListOf<Boolean>().apply { repeat(Fm1Panel.KEY_COUNT) { add(false) } } }
     val pressVel = remember { mutableStateListOf<Float>().apply { repeat(Fm1Panel.KEY_COUNT) { add(1f) } } }
     val holds = remember { IntArray(Fm1Panel.KEY_COUNT) }
     val view = LocalView.current
     val p by rememberUpdatedState(prefs)
     val inp by rememberUpdatedState(input)
+    val slideCb by rememberUpdatedState(onSlideY)
 
     fun hold(n: Int, down: Boolean, level: Float = 0.8f) {
         val before = holds[n]
@@ -191,6 +199,9 @@ fun Keybed(tiers: List<IntRange>, leds: PanelLeds, prefs: PanelPrefs, input: Pan
                                                 hold(was, false)
                                                 owner[c.id] = k ?: -1
                                                 if (k != null) hold(k, true, level) else owner[c.id] = -2 // slid off; may slide back on
+                                            }
+                                            was >= 0 && k == was -> {
+                                                slideCb?.invoke(level)
                                             }
                                             was == -2 && k != null -> { owner[c.id] = k; hold(k, true, level) }
                                         }

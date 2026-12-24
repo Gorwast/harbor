@@ -121,6 +121,8 @@ impl Machine {
     }
 
     /// fm1-live's loop: cpu0's blocks, cpu1 beside once the firmware releases it.
+    /// When dual-core is active, `run_dual` interleaves both cores; we pass larger batch sizes
+    /// from the engine loop so JIT entry/exit and outer housekeeping overhead stay minimal.
     pub fn run(&mut self, n: u32) {
         let jit = self.cpu.jit_on;
         let prof = self.cpu.profile;
@@ -155,6 +157,7 @@ impl Machine {
     pub fn board(&self) -> Board { self.soc.board }
     pub fn mhz(&self) -> u32 { (self.soc.periph.hz / 1_000_000) as u32 }
     pub fn jit(&self) -> bool { self.cpu.jit_on }
+    pub fn is_dual_core(&self) -> bool { self.cpu1.is_some() }
 
     /// The flash sectors that differ from the booted package's.
     pub fn changed_sectors(&self) -> Vec<Sector> {

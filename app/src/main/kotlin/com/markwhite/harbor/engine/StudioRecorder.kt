@@ -24,6 +24,10 @@ data class StudioRecordingState(
     val hwInputLabel: String = "USB / Line-in",
     val hwDiagnostics: String = "",
     val hwGapsRepaired: Int = 0,
+    val thruActive: Boolean = false,
+    val thruGain: Float = 1.0f,
+    val thruDrive: Float = 0.0f,
+    val thruDelay: Float = 0.0f,
     val error: String? = null,
 )
 
@@ -90,6 +94,41 @@ class StudioRecorder(
     /** True when the given [source] requires `Manifest.permission.RECORD_AUDIO`. */
     fun needsAudioPermission(source: RecordSource = settings.recordSource.value): Boolean =
         source == RecordSource.Hardware || source == RecordSource.StudioBoth
+
+    /** Toggle live FM-1 USB Audio Thru so you hear your physical FM-1 through Harbor's AAudio output. */
+    fun setThruEnabled(enabled: Boolean) {
+        scope.launch {
+            lock.withLock {
+                val cur = _state.value
+                if (enabled) {
+                    harbor.ensureStarted()
+                    hardware.setThruParams(true, cur.thruGain, cur.thruDrive, cur.thruDelay)
+                    val ok = if (activeSource == RecordSource.Hardware || activeSource == RecordSource.StudioBoth) {
+                        true
+                    } else {
+                        hardware.startMonitor()
+                    }
+                    _state.value = _state.value.copy(
+                        thruActive = ok,
+                        error = if (ok) null else hardware.state.value.error,
+                    )
+                } else {
+                    hardware.stopMonitor()
+                    hardware.setThruParams(false, cur.thruGain, cur.thruDrive, cur.thruDelay)
+                    _state.value = _state.value.copy(thruActive = false)
+                }
+            }
+        }
+    }
+
+    /** Adjust live FM-1 USB Audio Thru gain & Stereo FX bus (tape drive, ping-pong delay). */
+    fun setThruFx(gain: Float = _state.value.thruGain, drive: Float = _state.value.thruDrive, delay: Float = _state.value.thruDelay) {
+        val g = gain.coerceIn(0f, 2f)
+        val d = drive.coerceIn(0f, 1f)
+        val dm = delay.coerceIn(0f, 0.75f)
+        hardware.setThruParams(_state.value.thruActive, g, d, dm)
+        _state.value = _state.value.copy(thruGain = g, thruDrive = d, thruDelay = dm)
+    }
 
     fun start(source: RecordSource = settings.recordSource.value) {
         scope.launch {

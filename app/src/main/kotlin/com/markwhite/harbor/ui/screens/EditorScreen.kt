@@ -69,6 +69,9 @@ import com.markwhite.harbor.HarborApp
 import com.markwhite.harbor.data.EditorStore
 import com.markwhite.harbor.data.FirmwareNotes
 import com.markwhite.harbor.data.isOnline
+import com.markwhite.harbor.ui.KeyboardIcon
+import com.markwhite.harbor.ui.OfflineDoneIcon
+import com.markwhite.harbor.ui.SaveOfflineIcon
 import com.markwhite.harbor.ui.editor.EditorDownload
 import com.markwhite.harbor.ui.editor.EditorMidiBridge
 import com.markwhite.harbor.ui.editor.EditorTarget
@@ -291,15 +294,17 @@ fun EditorScreen(
                 )
             }
 
-            // Save offline / Refresh action
+            // Save offline / Refresh icon button
             if (mirrorProgress != null) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Tokens.amber)
+                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Tokens.amber)
+                }
             } else {
-                TextButton(
+                IconButton(
                     onClick = {
                         if (!isOnline(context)) {
                             statusToast = "No internet connection to download or refresh this editor."
-                            return@TextButton
+                            return@IconButton
                         }
                         scope.launch {
                             val res = runCatching {
@@ -315,25 +320,27 @@ fun EditorScreen(
                             }
                         }
                     },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
-                    Text(
-                        if (savedMeta == null) "Save" else "Sync",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (savedMeta != null) Tokens.amberHi else Tokens.ink,
+                    Icon(
+                        imageVector = if (savedMeta != null) OfflineDoneIcon else SaveOfflineIcon,
+                        contentDescription = if (savedMeta != null) "Refresh offline editor" else "Save editor offline",
+                        modifier = Modifier.size(19.dp),
+                        tint = if (savedMeta != null) Tokens.amberHi else Tokens.dim,
                     )
                 }
             }
 
-            // Collapsible audition mini-keyboard toggle
-            TextButton(
+            // Collapsible audition mini-keyboard icon toggle
+            IconButton(
                 onClick = { showMiniKeys = !showMiniKeys },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.size(34.dp),
             ) {
-                Text(
-                    "Keys",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (showMiniKeys) Tokens.amberHi else Tokens.dim,
+                Icon(
+                    imageVector = KeyboardIcon,
+                    contentDescription = if (showMiniKeys) "Hide audition keys" else "Show audition keys",
+                    modifier = Modifier.size(19.dp),
+                    tint = if (showMiniKeys) Tokens.amberHi else Tokens.dim,
                 )
             }
 

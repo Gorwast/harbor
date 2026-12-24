@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,13 +69,13 @@ fun Fm1ConnectedPill(
         border = BorderStroke(1.dp, Tokens.green.copy(alpha = 0.55f)),
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Tokens.green))
+            androidx.compose.material3.Icon(com.markwhite.harbor.ui.Fm1Icon, null, Modifier.size(15.dp), tint = Tokens.green)
             Text(
-                "FM-1 connected",
+                "FM-1",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = Tokens.green,
                 maxLines = 1,
@@ -108,6 +109,7 @@ fun Fm1CompanionSheetContent(
     val autoSyncClock by app.settings.autoSyncClockOnRecord.collectAsState()
     val usbGapRepair by app.settings.usbGapRepair.collectAsState()
     val studioState by app.studio.state.collectAsState()
+    var showUsbDetails by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val probedDiag = androidx.compose.runtime.remember(studioState.active, studioState.hwDiagnostics, fm1Name) {
         studioState.hwDiagnostics.ifBlank { app.studio.hardware.probeInputDiagnostics() }
     }
@@ -226,17 +228,81 @@ fun Fm1CompanionSheetContent(
                     "Starts & stops 24 PPQN Clock + Transport automatically when recording",
                     app.settings::setAutoSyncClockOnRecord,
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showUsbDetails = !showUsbDetails }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (showUsbDetails) "USB audio details ▴" else "USB audio details ▾",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Tokens.dim,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!showUsbDetails && studioState.active) {
+                        Text(
+                            studioState.hwInputLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Tokens.amberHi,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (showUsbDetails) {
+                    Text(
+                        probedDiag,
+                        style = Mono,
+                        color = Tokens.dim,
+                    )
+                    SwitchRow(
+                        "USB zero-gap repair (AudioRecord fallback)",
+                        usbGapRepair,
+                        "Splices short zero-pad bursts when direct UAC1 is unavailable",
+                        app.settings::setUsbGapRepair,
+                    )
+                }
+            }
+        }
+
+        // 1b. Live FM-1 Audio Thru & Stereo FX Bus
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Tokens.card),
+            border = BorderStroke(1.dp, if (studioState.thruActive) Tokens.green.copy(alpha = 0.55f) else Tokens.line.copy(alpha = 0.55f)),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("FM-1 LIVE AUDIO THRU & FX", style = Eyebrow, color = if (studioState.thruActive) Tokens.green else Tokens.amberHi)
                 SwitchRow(
-                    "USB zero-gap repair",
-                    usbGapRepair,
-                    "Splices short USB packet zero-pad bursts (turn off to A/B test raw USB audio)",
-                    app.settings::setUsbGapRepair,
+                    "Hear FM-1 through phone audio",
+                    studioState.thruActive,
+                    "Routes physical FM-1 USB audio live into Harbor's output + Stereo FX bus",
+                    app.studio::setThruEnabled,
                 )
-                Text(
-                    "USB audio: $probedDiag",
-                    style = Mono,
-                    color = Tokens.dim,
-                )
+                if (studioState.thruActive) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Input Gain: ${(studioState.thruGain * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruGain,
+                            onValueChange = { app.studio.setThruFx(gain = it) },
+                            valueRange = 0f..1.8f,
+                        )
+                        Text("Tape Drive: ${(studioState.thruDrive * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruDrive,
+                            onValueChange = { app.studio.setThruFx(drive = it) },
+                            valueRange = 0f..1f,
+                        )
+                        Text("Ping-Pong Delay: ${(studioState.thruDelay * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruDelay,
+                            onValueChange = { app.studio.setThruFx(delay = it) },
+                            valueRange = 0f..0.7f,
+                        )
+                    }
+                }
             }
         }
 

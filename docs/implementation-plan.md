@@ -346,6 +346,24 @@ engineering milestones and risks.
     diagnostics in `Fm1Companion`).
   - Verified on Pixel 7 Pro with physical FM-1 running `h1` (10-ch 44.1 kHz) and unit tests in
     `HardwareRecorderRepairTest.kt` (`testDebugUnitTest` + `cargoNdk`).
+- [x] Icon-first UI decluttering, menu reorganization & visual first-run Onboarding (2026-12-12):
+  - **Custom cached vector icons (`Chrome.kt`)**: added `Fm1Icon`, `PhoneIcon`, `HybridIcon`,
+    `TuneIcon`, `KeyboardIcon`, `SaveOfflineIcon`, `OfflineDoneIcon`, `PaletteIcon`,
+    `FullscreenIcon`, `AudioWaveIcon`, and `StorageIcon` (`by lazy`), plus compact
+    `Fm1ConnectedBadge` (~32 dp green FM-1 silhouette) and compact icon-first `MidiChip` /
+    `LoadChip` pills.
+  - **PlayScreen & OverflowMenu (`PlayScreen.kt`)**: replaced wide `"FM-1 connected"` text pills
+    across all 4 layouts (including inline placement in CompactLandscape so the floating card stays
+    2 rows), and reorganized `⋮` into 3 icon-labelled groups (**Instrument**, **Live & Hardware**,
+    **App**).
+  - **EditorScreen & Fm1Companion (`EditorScreen.kt`, `Fm1Companion.kt`)**: switched Editor top bar
+    actions to compact icon buttons (offline save/sync, audition keys, reload) and tucked USB audio
+    diagnostics behind an expandable **USB audio details** row in `Fm1Companion`.
+  - **Onboarding & Settings (`Settings.kt`, `OtherScreens.kt`, `HarborRoot.kt`)**: added `UsageMode`
+    (`Emulator`, `Companion`, `Hybrid`) applying matching recording/MIDI defaults, revamped
+    `Onboarding` into a visual 3-step setup wizard with Hub firmware thumbnails (`FirmwareImage`)
+    and tailored tips, added matching leading icons to `SettingsHub`, and added a **Setup wizard**
+    entry in Settings to re-run onboarding anytime.
 
 ---
 
