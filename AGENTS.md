@@ -15,23 +15,32 @@ JieLi SoC with an AArch64 JIT. The app draws the FM-1's panel, plays its audio, 
 (USB, Bluetooth, other apps, a computer over USB) and shows up as a MIDI device itself.
 
 ```
-app/                      Kotlin + Jetpack Compose (Material 3)
-  engine/                 Harbor (the one emulator: docking, clock memory, saves, status loop),
-                          NativeEngine (JNI), EventLog
-  data/                   Catalog, FirmwareStore, SaveStore, Settings (SharedPreferences),
-                          Recordings (WAVs in Music/Harbor through MediaStore)
-  midi/                   MidiHub (sources), HarborMidiService (Harbor as a MIDI device)
+app/                      Kotlin + Jetpack Compose (Material 3) + AndroidX WebKit
+  engine/                 Harbor (the one emulator: docking, clock memory, saves, status loop,
+                          on-demand USB-MIDI), NativeEngine (JNI), StudioRecorder,
+                          HardwareRecorder, UsbAudioCapture (direct UAC1), EventLog
+  data/                   Catalog (fm1-emu + Hub merge with editor/ident URLs), FirmwareStore,
+                          SaveStore, EditorStore (offline web editor mirror), Settings,
+                          Recordings (WAV/M4A/AIFF in Music/Harbor via MediaStore), WavMixer,
+                          StorageSummary
+  midi/                   MidiHub (USB/BLE/virtual MIDI in, MIDI Out, Clock, raw SysEx editor
+                          bridge), MidiMapping, HarborMidiService (Harbor as a MIDI device)
   ui/panel/               the FM-1 panel: Controls (knobs, buttons, LCD), Keybed, Finish
                           (materials, shadows, case), PanelIcons, Fm1Panel (geometry)
-  ui/                     PlayScreen (layout modes), HarborRoot (navigation), Chrome
-  ui/screens/             Library, Saves, MIDI, Audio, Controls/Help/About; Common holds the
-                          shared pieces (SubScreen, Section, InfoCard, SwitchRow, Segmented)
+  ui/editor/              EditorMidiBridge (origin-scoped Web MIDI shim for Emulator + Physical FM-1)
+  ui/                     PlayScreen (4 layout modes, 3-group icon menu), HarborRoot (navigation),
+                          Chrome (cached vector icons, compact header badges, RecordButton)
+  ui/screens/             Library (4 tabs: On device, Catalog, Recordings, Storage), EditorScreen,
+                          Fm1Companion (Studio & FM-1 sheet), Saves, MIDI, Audio, Controls/Help/
+                          About/SettingsHub/Onboarding; Common holds shared pieces
 native/
   harbor-engine/          plain Rust, testable anywhere: machine thread, audio ring, resampler,
-                          MIDI parsing, automatic clock, LEDs, .fm1save, recorder (WAV writer)
-  harbor-jni/             libharbor.so: JNI bindings, AAudio output, ADPF hint session
-  harbor-bench/           the M0 speed benchmark
-third_party/fm1-emu/      upstream, a pinned git submodule, with patches/ applied
+                          MIDI parsing, emulated USB-MIDI, automatic clock, LEDs, .fm1save,
+                          recorder (WAV/AIFF writer)
+  harbor-jni/             libharbor.so: JNI bindings, AAudio output, ADPF hint session, direct
+                          Linux usbdevfs UAC1 isochronous capture (`usb_audio.rs`)
+  harbor-bench/           the M0 speed benchmark (supports `--usb`, `--profile`, `--pin`)
+third_party/fm1-emu/      upstream, a pinned git submodule (`2ed9865`; all local patches merged)
 tools/                    dev.sh, m0-bench.sh, apply-patches.sh
 ```
 
@@ -70,11 +79,9 @@ On Git Bash, `adb shell` paths need `MSYS_NO_PATHCONV=1` (see `tools/m0-bench.sh
   M-VAVE's stock firmware is bring-your-own. Tests take a package from the environment.
 - **fm1-emu is upstream.** Don't edit `third_party/fm1-emu` in place: change it through a
   numbered patch in `patches/` (keep it applying to the pinned commit) and keep the set small.
-  Each is also an upstream PR: 0001 the JIT on Android (fm1-emu#26), 0002 and-not with a register
-  above r7 (#33), 0003 the P33 power registers (#34), 0004 the pair-head and-not-shifted form
-  (#35), 0005 the far forward bit-test branch (not yet a PR). When one merges, move the pin
-  forward and delete its patch. Opening a PR or an issue
-  publishes under the owner's GitHub account, so each waits for their go-ahead.
+  All five earlier patches (0001–0005) have been merged upstream and `third_party/fm1-emu` is
+  pinned to `2ed9865` with an empty `patches/` directory. Opening a PR or an issue publishes under
+  the owner's GitHub account, so each waits for their go-ahead.
 - **The audio callback is real time.** `AudioOut::render` and the AAudio callback must not
   allocate, lock anything contended or log. The engine thread runs ahead of the output by
   `lead` frames through an `rtrb` ring; MIDI is stamped with CLOCK_MONOTONIC and applied at its

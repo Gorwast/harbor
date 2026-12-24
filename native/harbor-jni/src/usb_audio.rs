@@ -136,6 +136,7 @@ pub fn start(
     sample_rate: u32,
     channels: u32,
     sample_bytes: u32,
+    thru: Arc<std::sync::Mutex<crate::thru::ThruProducer>>,
 ) -> Result<UsbAudioCapture, String> {
     use std::ffi::c_void;
     use std::fs::File;
@@ -180,8 +181,8 @@ pub fn start(
     #[cfg(target_pointer_width = "64")]
     const _: () = assert!(std::mem::offset_of!(IsoUrb, iso_frame_desc) == 56);
 
-    if usb_fd < 0 || wav_fd < 0 {
-        return Err("invalid file descriptor".into());
+    if usb_fd < 0 {
+        return Err("invalid usb file descriptor".into());
     }
     if max_packet_size == 0 || max_packet_size > 4096 || channels == 0 || channels > 32 {
         return Err(format!("invalid UAC1 params: maxp={max_packet_size} ch={channels}"));
@@ -190,9 +191,12 @@ pub fn start(
         return Err(format!("unsupported UAC1 sample_bytes={sample_bytes}"));
     }
 
-    // Take ownership of wav_fd immediately so it is always closed on any error.
-    let wav_file = unsafe { File::from_raw_fd(wav_fd) };
+    // wav_fd < 0 means monitor/thru-only mode (hear FM-1 live through app without writing a WAV).
+    let wav_file = if wav_fd >= 0 { Some(unsafe { File::from_raw_fd(wav_fd) }) } else { None };
     let out_ch: u16 = if channels == 1 { 1 } else { 2 };
+    if let Ok(p) = thru.lock() {
+        p.params.set_input_rate(sample_rate);
+    }
     let stats = Arc::new(SharedStats::default());
     stats.running.store(true, Ordering::Release);
     let st = stats.clone();
@@ -205,10 +209,12 @@ pub fn start(
                 let _ = libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, -16);
             }
 
-            let mut writer = BufWriter::with_capacity(65_536, wav_file);
-            if writer.write_all(&wav_header(sample_rate, out_ch, 0)).is_err() {
-                st.running.store(false, Ordering::Release);
-                return;
+            let mut writer = wav_file.map(|f| BufWriter::with_capacity(65_536, f));
+            if let Some(w) = writer.as_mut() {
+                if w.write_all(&wav_header(sample_rate, out_ch, 0)).is_err() {
+                    st.running.store(false, Ordering::Release);
+                    return;
+                }
             }
 
             let pkt_len = max_packet_size as usize;
@@ -346,8 +352,13 @@ pub fn start(
                     }
 
                     if !pcm_scratch.is_empty() {
-                        if writer.write_all(&pcm_scratch).is_ok() {
-                            data_bytes += pcm_scratch.len() as u64;
+                        if let Ok(mut p) = thru.try_lock() {
+                            p.push_i16_le(&pcm_scratch, out_ch as usize);
+                        }
+                        if let Some(w) = writer.as_mut() {
+                            if w.write_all(&pcm_scratch).is_ok() {
+                                data_bytes += pcm_scratch.len() as u64;
+                            }
                         }
                     }
                     if urb_frames > 0 {
@@ -402,12 +413,14 @@ pub fn start(
                 }
             }
 
-            // Patch WAV header with final byte count and flush.
-            if writer.flush().is_ok() {
-                if let Ok(mut file) = writer.into_inner() {
-                    let _ = file.seek(SeekFrom::Start(0));
-                    let _ = file.write_all(&wav_header(sample_rate, out_ch, data_bytes));
-                    let _ = file.flush();
+            // Patch WAV header with final byte count and flush (when recording to a file).
+            if let Some(mut w) = writer {
+                if w.flush().is_ok() {
+                    if let Ok(mut file) = w.into_inner() {
+                        let _ = file.seek(SeekFrom::Start(0));
+                        let _ = file.write_all(&wav_header(sample_rate, out_ch, data_bytes));
+                        let _ = file.flush();
+                    }
                 }
             }
             log::info!(
@@ -433,6 +446,7 @@ pub fn start(
     _sample_rate: u32,
     _channels: u32,
     _sample_bytes: u32,
+    _thru: Arc<std::sync::Mutex<crate::thru::ThruProducer>>,
 ) -> Result<UsbAudioCapture, String> {
     Err("direct UAC1 capture is only supported on Android".into())
 }

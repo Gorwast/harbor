@@ -1,9 +1,10 @@
 # Harbor privacy policy
 
-_Last updated: 20 October 2026_
+_Last updated: 12 December 2026_
 
-Harbor is an app that plays M-VAVE FM-1 firmwares on Android phones and tablets. This policy
-covers the Harbor app. The in-app summary (About & licences ▸ Privacy) says the same in brief.
+Harbor is an app that plays M-VAVE FM-1 firmwares on Android phones and tablets and acts as a
+companion for a physical FM-1 over USB-C and Bluetooth MIDI. This policy covers the Harbor app.
+The in-app summary (About & licences ▸ Privacy) says the same in brief.
 
 ## What Harbor collects
 
@@ -19,17 +20,19 @@ Harbor connects to the internet only to:
 - fetch each firmware's screenshot from the Firmware Hub when the firmware list shows it (kept on
   the device and checked for changes once a week), and
 - download a firmware when you choose to play it, from the Firmware Hub or from where its author
-  publishes it.
+  publishes it, and
+- load (or mirror locally for offline use) a firmware's community web editor when you choose to open
+  **Sound editor**.
 
 These are ordinary web requests: the servers receive your IP address and the request, as with any
-download, under their own privacy policies. Harbor adds nothing about you to them.
+download or web page, under their own privacy policies. Harbor adds nothing about you to them.
 
 Links you tap ("Source", "On the Hub", "Download from M-VAVE") open in your browser.
 
 ## What stays on your device
 
-Downloaded firmwares, what each firmware saves (its flash memory), and your settings are kept in
-Harbor's private storage. They leave the device only:
+Downloaded firmwares, mirrored offline web editors, what each firmware saves (its flash memory),
+and your settings are kept in Harbor's private storage. They leave the device only:
 
 - when you export or share a backup (`.fm1save`), to the place or app you choose, and
 - through Android's own backup, if you have it turned on: settings and saves are included,
@@ -49,13 +52,16 @@ Harbor doesn't delete them.
   Bluetooth to derive your location.
 - **Notifications:** asked for when you turn on "Keep playing in background", to show the
   playback notification.
-- **Internet:** for the downloads above.
+- **Microphone / Audio input (`RECORD_AUDIO`):** asked for only when you record external hardware
+  through Android's audio input fallback (such as a 3.5 mm / line-in adapter) or when a sampler
+  web editor (such as `zp12`) asks to record a sample. Direct USB-C recording from a physical FM-1
+  uses Android's USB host permission prompt instead. Emulated-only recording needs no permission.
+- **USB devices:** Android prompts you before Harbor accesses a connected USB-C FM-1 for direct
+  USB Audio Class 1 capture.
+- **Internet:** for the downloads and web editors above.
 
-Recording needs no permission: Android lets an app save its own audio files to the Music folder.
-Harbor doesn't use the microphone.
-
-MIDI from USB instruments, Bluetooth instruments, a computer or other apps is processed on the
-device and goes nowhere else. Harbor sends no MIDI out.
+Audio and MIDI from USB instruments, Bluetooth instruments, a computer, a physical FM-1, or other
+apps are processed entirely on the device and go nowhere else.
 
 ## Diagnostics
 

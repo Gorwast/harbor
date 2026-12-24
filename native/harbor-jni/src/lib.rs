@@ -23,11 +23,13 @@ use harbor_engine::Board;
 
 mod audio;
 mod hint;
+mod thru;
 mod usb_audio;
 
 struct Host {
     engine: Engine,
     out: Arc<Mutex<AudioOut>>,
+    thru_cons: Arc<Mutex<thru::ThruConsumer>>,
     audio: audio::Output,
     parsers: HashMap<i32, MidiParser>,
     recorder: Option<Recorder>,
@@ -54,6 +56,23 @@ fn update_lead_for_audio(h: &Host) {
 
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 static USB_AUDIO: Mutex<Option<usb_audio::UsbAudioCapture>> = Mutex::new(None);
+static THRU_PROD: std::sync::OnceLock<Arc<Mutex<thru::ThruProducer>>> = std::sync::OnceLock::new();
+static THRU_CONS: std::sync::OnceLock<Arc<Mutex<thru::ThruConsumer>>> = std::sync::OnceLock::new();
+static THRU_PARAMS: std::sync::OnceLock<Arc<thru::ThruParams>> = std::sync::OnceLock::new();
+
+fn ensure_thru() -> (Arc<Mutex<thru::ThruProducer>>, Arc<Mutex<thru::ThruConsumer>>, Arc<thru::ThruParams>) {
+    if THRU_PARAMS.get().is_none() {
+        let (p, c, params) = thru::channel();
+        let _ = THRU_PROD.set(Arc::new(Mutex::new(p)));
+        let _ = THRU_CONS.set(Arc::new(Mutex::new(c)));
+        let _ = THRU_PARAMS.set(params);
+    }
+    (
+        THRU_PROD.get().unwrap().clone(),
+        THRU_CONS.get().unwrap().clone(),
+        THRU_PARAMS.get().unwrap().clone(),
+    )
+}
 /// Separate handle to `Engine.shared` so high-frequency UI polling (LCD, LEDs, diagnostics) never
 /// contends on the global `HOST` mutex with incoming MIDI or control calls.
 static SHARED: RwLock<Option<Arc<Shared>>> = RwLock::new(None);
@@ -187,11 +206,13 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_start(
             Some(Box::new(pin_fast_cores)),
         );
         *SHARED.write().unwrap_or_else(|e| e.into_inner()) = Some(engine.shared.clone());
+        let (_, thru_cons, _) = ensure_thru();
         let out = Arc::new(Mutex::new(out));
-        let audio = audio::Output::new(out.clone(), low_latency != 0);
+        let audio = audio::Output::new(out.clone(), thru_cons.clone(), low_latency != 0);
         *h = Some(Host {
             engine,
             out,
+            thru_cons,
             audio,
             parsers: HashMap::new(),
             recorder: None,
@@ -248,7 +269,7 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_restartAudi
 ) {
     if let Some(h) = host().as_mut() {
         h.requested_lead = lead.max(64) as usize;
-        h.audio = audio::Output::new(h.out.clone(), low_latency != 0);
+        h.audio = audio::Output::new(h.out.clone(), h.thru_cons.clone(), low_latency != 0);
         h.audio.ensure_running();
         update_lead_for_audio(h);
         h.engine.send(Cmd::Settle);
@@ -852,6 +873,7 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioSta
     if slot.is_some() {
         return JNI_FALSE;
     }
+    let (thru_prod, _, _) = ensure_thru();
     match usb_audio::start(
         usb_fd,
         wav_fd,
@@ -860,6 +882,7 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioSta
         sample_rate.max(8000) as u32,
         channels.max(1) as u32,
         sample_bytes.max(2) as u32,
+        thru_prod,
     ) {
         Ok(cap) => {
             *slot = Some(cap);
@@ -907,4 +930,13 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioSto
         &[s.frames as jlong, s.packets_ok as jlong, s.packets_empty as jlong, s.packets_err as jlong],
     );
     arr.into_raw()
+}
+
+/// Configure live FM-1 USB audio thru monitoring & real-time Stereo FX bus (drive + ping-pong delay).
+#[no_mangle]
+pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_setUsbThru(
+    _env: JNIEnv, _: JClass, enabled: jboolean, gain: jni::sys::jfloat, drive: jni::sys::jfloat, delay_mix: jni::sys::jfloat,
+) {
+    let (_, _, params) = ensure_thru();
+    params.set(enabled != 0, gain, drive, delay_mix);
 }

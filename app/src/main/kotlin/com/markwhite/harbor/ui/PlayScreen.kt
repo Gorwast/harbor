@@ -24,10 +24,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import com.markwhite.harbor.HarborApp
+import com.markwhite.harbor.midi.ExpressiveEngine
 import com.markwhite.harbor.midi.KnobBinding
 import com.markwhite.harbor.midi.MidiSource
+import com.markwhite.harbor.midi.MotionModulator
 import com.markwhite.harbor.midi.TriggerKind
+import com.markwhite.harbor.ui.panel.ExpressiveBar
+import com.markwhite.harbor.ui.panel.ExpressiveController
 import com.markwhite.harbor.ui.panel.LearnTarget
+import com.markwhite.harbor.ui.panel.LocalExpressive
 import com.markwhite.harbor.ui.panel.LocalMidiLearn
 import com.markwhite.harbor.ui.panel.MidiLearnOverlayState
 import com.markwhite.harbor.ui.screens.Fm1CompanionSheetContent
@@ -259,6 +264,8 @@ fun OverflowMenu(
     onCompanion: (() -> Unit)? = null,
     onEditor: (() -> Unit)? = null,
     fm1Connected: Boolean = false,
+    onExpressive: (() -> Unit)? = null,
+    expressiveActive: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     @Composable
@@ -301,6 +308,18 @@ fun OverflowMenu(
                     leadingIcon = { Icon(Fm1Icon, null, Modifier.size(18.dp), tint = if (fm1Connected) Tokens.green else Tokens.amberHi) },
                     text = { Text("Studio & FM-1", color = if (fm1Connected) Tokens.green else Tokens.ink) },
                     onClick = { open = false; onCompanion() },
+                )
+            }
+            if (onExpressive != null) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(TuneIcon, null, Modifier.size(18.dp), tint = if (expressiveActive) Tokens.amberHi else Tokens.dim) },
+                    text = {
+                        Text(
+                            if (expressiveActive) "Hide chords & strum" else "Chords, strum & 3D",
+                            color = if (expressiveActive) Tokens.amberHi else Tokens.ink,
+                        )
+                    },
+                    onClick = { open = false; onExpressive() },
                 )
             }
             if (onMidiLearn != null) {
@@ -353,11 +372,52 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
 
     var showColorsSheet by remember { mutableStateOf(false) }
     var showCompanionSheet by remember { mutableStateOf(false) }
+    var showExpressiveBar by remember { mutableStateOf(false) }
     val fm1Hardware by app.midi.fm1Connected.collectAsState()
+    val expressiveEngine = remember(app) { ExpressiveEngine(app.midi, app.settings) }
+    val motionModulator = remember(app) { MotionModulator(app) { roll, pitch -> expressiveEngine.sendTiltMod(roll, pitch) } }
     var midiLearnActive by remember { mutableStateOf(false) }
     var selectedSourceKey by remember { mutableStateOf<String?>(null) }
     var armedTarget by remember { mutableStateOf<LearnTarget?>(null) }
     val activeSource = connectedSources.firstOrNull { it.key == selectedSourceKey } ?: connectedSources.firstOrNull()
+
+    DisposableEffect(expressiveEngine, motionModulator) {
+        onDispose {
+            motionModulator.stop()
+            expressiveEngine.close()
+        }
+    }
+
+    val toggleExpressive = {
+        showExpressiveBar = !showExpressiveBar
+        if (!showExpressiveBar) {
+            motionModulator.stop()
+            expressiveEngine.setTiltModEnabled(false)
+            expressiveEngine.releaseAll()
+        }
+    }
+
+    val expressiveController = remember(expressiveEngine, motionModulator, showExpressiveBar) {
+        ExpressiveController(
+            engine = expressiveEngine,
+            motion = motionModulator,
+            visible = showExpressiveBar,
+            onToggleTilt = { on ->
+                if (on) {
+                    if (motionModulator.start()) expressiveEngine.setTiltModEnabled(true)
+                } else {
+                    motionModulator.stop()
+                    expressiveEngine.setTiltModEnabled(false)
+                }
+            },
+            onClose = {
+                showExpressiveBar = false
+                motionModulator.stop()
+                expressiveEngine.setTiltModEnabled(false)
+                expressiveEngine.releaseAll()
+            },
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -461,7 +521,17 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
                         e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
                     }
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true }, openDockedEditor, fm1Hardware != null)
+                    OverflowMenu(
+                        go = go,
+                        onPerformanceMode = { setPerformance(true) },
+                        onPanelColors = openColors,
+                        onMidiLearn = enterMidiLearn,
+                        onCompanion = { showCompanionSheet = true },
+                        onEditor = openDockedEditor,
+                        fm1Connected = fm1Hardware != null,
+                        onExpressive = toggleExpressive,
+                        expressiveActive = showExpressiveBar,
+                    )
                 }
             }
             if ((mode == LayoutMode.Medium || mode == LayoutMode.Expanded) && !performance) {
@@ -476,7 +546,17 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
                         e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
                     }
-                    OverflowMenu(go, { setPerformance(true) }, openColors, enterMidiLearn, { showCompanionSheet = true }, openDockedEditor, fm1Hardware != null)
+                    OverflowMenu(
+                        go = go,
+                        onPerformanceMode = { setPerformance(true) },
+                        onPanelColors = openColors,
+                        onMidiLearn = enterMidiLearn,
+                        onCompanion = { showCompanionSheet = true },
+                        onEditor = openDockedEditor,
+                        fm1Connected = fm1Hardware != null,
+                        onExpressive = toggleExpressive,
+                        expressiveActive = showExpressiveBar,
+                    )
                 }
             }
             if (performance && mode != LayoutMode.CompactLandscape) {
@@ -504,7 +584,10 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                     }
                 }
             }
-            CompositionLocalProvider(LocalMidiLearn provides learnOverlay) {
+            CompositionLocalProvider(
+                LocalMidiLearn provides learnOverlay,
+                LocalExpressive provides expressiveController,
+            ) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (mode) {
                         LayoutMode.CompactPortrait -> CompactPortraitPager(
@@ -524,6 +607,8 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
                             onPanelColors = openColors,
                             onMidiLearn = enterMidiLearn,
                             onCompanion = { showCompanionSheet = true },
+                            onExpressive = toggleExpressive,
+                            expressiveActive = showExpressiveBar,
                         )
                         LayoutMode.Medium -> MediumPanel(panel, ui, go)
                         LayoutMode.Expanded -> ExpandedPanel(panel, ui)
@@ -994,6 +1079,8 @@ private fun CompactLandscapePanel(
     onPanelColors: () -> Unit,
     onMidiLearn: () -> Unit,
     onCompanion: () -> Unit,
+    onExpressive: () -> Unit,
+    expressiveActive: Boolean,
 ) {
     Box(Modifier.fillMaxSize().systemGestureExclusion()) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -1029,7 +1116,17 @@ private fun CompactLandscapePanel(
                             val openDockedEditor: (() -> Unit)? = ui.docked?.entry?.let { e ->
                                 e.editor?.let { url -> { ui.openEditor(com.markwhite.harbor.ui.screens.EditorRequest(e.id, e.name, url)) } }
                             }
-                            OverflowMenu(go, { setPerformance(true) }, onPanelColors, onMidiLearn, onCompanion, openDockedEditor, fm1Hardware != null)
+                            OverflowMenu(
+                                go = go,
+                                onPerformanceMode = { setPerformance(true) },
+                                onPanelColors = onPanelColors,
+                                onMidiLearn = onMidiLearn,
+                                onCompanion = onCompanion,
+                                onEditor = openDockedEditor,
+                                fm1Connected = fm1Hardware != null,
+                                onExpressive = onExpressive,
+                                expressiveActive = expressiveActive,
+                            )
                         }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
@@ -1191,18 +1288,27 @@ private fun FaithfulUpper(p: PanelState, ui: UiState) {
 /** The keybed per the setting: two tiers in phone portrait, else one row; a window when asked. */
 @Composable
 private fun KeybedArea(p: PanelState, modifier: Modifier, portrait: Boolean) {
-    Box(modifier.tray(p.prefs.finish).padding(5.dp)) {
-        if (portrait && p.keybedMode == KeybedMode.SingleRow) {
-            WindowedKeybed(p, Modifier.fillMaxSize())
-        } else {
-            Keybed(if (portrait) TWO_TIERS else ONE_ROW, p.leds, p.prefs, p.input, Modifier.fillMaxSize())
+    val expressive = LocalExpressive.current
+    val slideCb: ((Float) -> Unit)? = if (expressive != null && expressive.visible) {
+        { y -> expressive.engine.sendSlideMod(y) }
+    } else null
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (expressive != null && expressive.visible) {
+            ExpressiveBar(expressive, p.prefs.finish)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().tray(p.prefs.finish).padding(5.dp)) {
+            if (portrait && p.keybedMode == KeybedMode.SingleRow) {
+                WindowedKeybed(p, Modifier.fillMaxSize(), onSlideY = slideCb)
+            } else {
+                Keybed(if (portrait) TWO_TIERS else ONE_ROW, p.leds, p.prefs, p.input, Modifier.fillMaxSize(), onSlideY = slideCb)
+            }
         }
     }
 }
 
 /** Eight white keys at a time with a draggable full-range overview strip above (§6.2.1). */
 @Composable
-private fun WindowedKeybed(p: PanelState, modifier: Modifier) {
+private fun WindowedKeybed(p: PanelState, modifier: Modifier, onSlideY: ((Float) -> Unit)? = null) {
     val whites = remember { (0 until Fm1Panel.KEY_COUNT).filter { !Fm1Panel.isBlack(it) } }
     var first by remember { mutableIntStateOf(whites.indexOf(7).coerceAtLeast(0)) } // C4
     val maxFirst = (whites.size - 8).coerceAtLeast(0)
@@ -1218,7 +1324,7 @@ private fun WindowedKeybed(p: PanelState, modifier: Modifier) {
             onMove = { next -> first = next.coerceIn(0, maxFirst) },
             modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 4.dp),
         )
-        Keybed(listOf(range), p.leds, p.prefs, p.input, Modifier.weight(1f).fillMaxWidth())
+        Keybed(listOf(range), p.leds, p.prefs, p.input, Modifier.weight(1f).fillMaxWidth(), onSlideY = onSlideY)
     }
 }
 

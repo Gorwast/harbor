@@ -610,12 +610,16 @@ fn run(
                 midi_in += e.bytes.len() as u64;
             }
             // Scale chunk up when no MIDI event is imminent (~2 ms window) to amortize outer-loop
-            // and JIT entry overhead, pushing harder (80k cycles) when catching up on buffer fill.
+            // and JIT entry overhead, pushing harder (80k cycles) when catching up on buffer fill
+            // or when dual-core (cpu0 + cpu1) is active so both cores stay hot in the JIT cache.
             let midi_soon = due.front().is_some_and(|e| e.frame <= made + 96);
+            let dual = rr.m.is_dual_core();
             let chunk = if midi_soon {
                 CHUNK
             } else if fill < lead / 2 {
                 CHUNK * 4
+            } else if dual {
+                CHUNK * 3
             } else {
                 CHUNK * 2
             };

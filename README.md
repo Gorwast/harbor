@@ -1,13 +1,26 @@
 # Harbor
 
 Harbor plays M-VAVE FM-1 firmwares on Android phones and tablets, unchanged, on the emulator from
-[joakimeriksson/fm1-emu](https://github.com/joakimeriksson/fm1-emu). Most of the FM-1's community
-firmwares are named after boats (Felucca, SLOOP, Skiff, Dinghy), and Harbor is where they dock.
-It plays from USB and Bluetooth MIDI, from other apps, and from a computer over USB, and other apps
-see it as a MIDI device. Not made by or affiliated with M-VAVE.
+[joakimeriksson/fm1-emu](https://github.com/joakimeriksson/fm1-emu), and doubles as a mobile
+companion for a physical FM-1 over USB-C and Bluetooth MIDI. Most of the FM-1's community firmwares
+are named after boats (Felucca, SLOOP, Skiff, Dinghy), and Harbor is where they dock.
+
+- **Emulator:** Plays community firmwares and bring-your-own stock firmware in real time with
+  touch-friendly controls, pixel-exact 240×240 LCD, live LEDs, automatic clock scaling, and
+  portable `.fm1save` flash backups.
+- **Physical FM-1 Companion:** Direct USB Audio Class 1 (`usbdevfs`) hardware recording (including
+  10-channel 44.1 kHz `h1` and native 44.1 kHz SLOOP/Felucca), simultaneous Studio Session
+  recording (Emulated + Physical FM-1 + soft-limited stereo Mix), MIDI Out & Dual/Layered keybed
+  routing, and 24 PPQN MIDI Clock & Transport sync.
+- **In-App Sound Editors:** Run community Web MIDI sound editors directly on your phone for both
+  the emulator (via `fm1-soc`'s emulated USB-MIDI host) and a physical FM-1, with on-demand local
+  mirroring for offline use.
+
+Not made by or affiliated with M-VAVE.
 
 - Product spec: [docs/ui-spec.md](docs/ui-spec.md)
 - Implementation plan and status: [docs/implementation-plan.md](docs/implementation-plan.md)
+- Future improvements & roadmap: [docs/future-improvements.md](docs/future-improvements.md)
 - Upstream PR, prepared: [docs/upstream-pr.md](docs/upstream-pr.md)
 - Play Store readiness and privacy policy: [docs/play-store.md](docs/play-store.md),
   [docs/privacy-policy.md](docs/privacy-policy.md)
@@ -17,11 +30,11 @@ see it as a MIDI device. Not made by or affiliated with M-VAVE.
 
 | Path | What |
 |---|---|
-| `third_party/fm1-emu` | the emulator (git submodule, pinned), with `patches/` applied |
-| `native/harbor-engine` | the host: machine thread, audio ring, resampler, MIDI parsing, automatic clock, `.fm1save` (plain Rust, tested on any machine) |
-| `native/harbor-jni` | `libharbor.so`: JNI bindings and the AAudio output |
-| `native/harbor-bench` | the M0 benchmark (×-real-time per firmware and clock) |
-| `app` | the Android app (Kotlin, Jetpack Compose, Material 3; minSdk 31) |
+| `third_party/fm1-emu` | the emulator (git submodule, pinned; upstream includes AArch64 Android JIT & USB-MIDI) |
+| `native/harbor-engine` | the host: machine thread, audio ring, resampler, MIDI parsing, emulated USB-MIDI, automatic clock, `.fm1save`, WAV/AIFF recorder (plain Rust, tested on any machine) |
+| `native/harbor-jni` | `libharbor.so`: JNI bindings, AAudio output, ADPF hints, and direct `usbdevfs` UAC1 isochronous capture |
+| `native/harbor-bench` | the M0 speed benchmark (×-real-time per firmware, clock, and `--usb`) |
+| `app` | the Android app (Kotlin, Jetpack Compose, Material 3, AndroidX WebKit; minSdk 31) |
 | `tools` | `dev.sh` (build, install, screenshot), `m0-bench.sh`, `apply-patches.sh` |
 
 ## Build

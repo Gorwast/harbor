@@ -59,7 +59,63 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
     private var directSession: DirectUsbSession? = null
     private var directUri: Uri? = null
     private var directInputLabel: String = ""
+    private val monitoring = AtomicBoolean(false)
+    @Volatile private var thruEnabled = false
+    @Volatile private var thruGain = 1.0f
+    @Volatile private var thruDrive = 0.0f
+    @Volatile private var thruDelay = 0.0f
     @Volatile private var lastSavedUri: Uri? = null
+
+    val isMonitoring: Boolean get() = monitoring.get()
+
+    /** Update live FM-1 USB audio thru & real-time Stereo FX parameters (gain, tape drive, delay). */
+    fun setThruParams(enabled: Boolean, gain: Float = thruGain, drive: Float = thruDrive, delayMix: Float = thruDelay) {
+        thruEnabled = enabled
+        thruGain = gain.coerceIn(0f, 2f)
+        thruDrive = drive.coerceIn(0f, 1f)
+        thruDelay = delayMix.coerceIn(0f, 0.75f)
+        NativeEngine.setUsbThru(enabled, thruGain, thruDrive, thruDelay)
+    }
+
+    /**
+     * Start live FM-1 USB Audio Thru monitoring without recording a file, so you hear your physical
+     * FM-1 directly through Harbor's AAudio output (+ optional live Stereo FX).
+     */
+    fun startMonitor(): Boolean {
+        if (running.get() || monitoring.getAndSet(true)) return true
+        val usbDev = UsbAudioDiscovery.findCaptureDevice(context)
+        if (usbDev == null) {
+            monitoring.set(false)
+            _state.value = _state.value.copy(error = "Connect a physical FM-1 over USB-C for live audio thru.")
+            return false
+        }
+        setThruParams(true)
+        val res = startDirectUsb(usbDev, label = "FM-1 Thru", customName = null, monitorOnly = true)
+        if (res.isFailure) {
+            monitoring.set(false)
+            setThruParams(false)
+            _state.value = _state.value.copy(error = res.exceptionOrNull()?.message ?: "Could not start FM-1 live audio thru.")
+            return false
+        }
+        return true
+    }
+
+    /** Stop monitor-only USB audio thru stream (does not affect an active recording). */
+    fun stopMonitor() {
+        if (!monitoring.getAndSet(false)) return
+        setThruParams(false)
+        if (!running.get()) {
+            captureThread?.join(1500)
+            captureThread = null
+            val session = directSession
+            if (session != null) {
+                directSession = null
+                NativeEngine.usbAudioStop()
+                session.close()
+            }
+            _state.value = _state.value.copy(peak = 0f)
+        }
+    }
 
     /** Prefer USB audio interface / line-in over the built-in microphone when connected. */
     fun preferredInputDevice(): AudioDeviceInfo? {
@@ -158,12 +214,23 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
     ): Boolean {
         if (running.getAndSet(true)) return false
         lastSavedUri = null
+        val wasMonitoring = monitoring.getAndSet(false)
+        if (wasMonitoring) {
+            // Seamlessly release monitor-only session before opening record + live thru session.
+            captureThread?.join(1500)
+            captureThread = null
+            directSession?.let { s ->
+                directSession = null
+                NativeEngine.usbAudioStop()
+                s.close()
+            }
+        }
 
         // Primary path for USB Audio Class 1 devices (e.g. physical FM-1 running h1, SLOOP, Felucca):
         // direct usbdevfs isochronous capture bypasses Android's AudioFlinger (8-ch cap & 48 kHz forcing).
         val usbDev = UsbAudioDiscovery.findCaptureDevice(context)
         if (usbDev != null) {
-            val directRes = startDirectUsb(usbDev, label, customName)
+            val directRes = startDirectUsb(usbDev, label, customName, monitorOnly = false)
             if (directRes.isSuccess) return true
             EventLog.w("hw-rec: direct UAC1 failed (${directRes.exceptionOrNull()?.message}); falling back to AudioRecord")
         }
@@ -354,6 +421,7 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
         device: android.hardware.usb.UsbDevice,
         label: String,
         customName: String?,
+        monitorOnly: Boolean = false,
     ): Result<Unit> = runCatching {
         val session = UsbAudioDiscovery.openSession(context, device).getOrThrow()
         val s = session.stream
@@ -363,18 +431,25 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
             s.channels == 1 -> "mono"
             else -> "stereo"
         }
-        val inputName = "${session.deviceName} ($rateTag $chTag · Direct USB)"
+        val modeTag = if (monitorOnly) "Live Thru" else "Direct USB"
+        val inputName = "${session.deviceName} ($rateTag $chTag · $modeTag)"
         val baseDiag = "Direct UAC1 · ${session.deviceName} · $rateTag $chTag · ep=0x${s.endpointAddress.toString(16)} maxp=${s.maxPacketSize}"
-        EventLog.i("hw-rec: $baseDiag")
+        EventLog.i("hw-rec: $baseDiag${if (monitorOnly) " (monitor-only)" else ""}")
 
-        val name = customName ?: recordings.nameFor(label)
-        val (uri, pfd) = try {
-            recordings.create(name, label, ext = "wav", mime = "audio/x-wav")
-        } catch (e: Exception) {
-            session.close()
-            throw e
+        var uri: Uri? = null
+        val wavFd = if (monitorOnly) {
+            -1
+        } else {
+            val name = customName ?: recordings.nameFor(label)
+            val (u, pfd) = try {
+                recordings.create(name, label, ext = "wav", mime = "audio/x-wav")
+            } catch (e: Exception) {
+                session.close()
+                throw e
+            }
+            uri = u
+            pfd.detachFd()
         }
-        val wavFd = pfd.detachFd()
         val started = NativeEngine.usbAudioStart(
             usbFd = session.usbFd,
             wavFd = wavFd,
@@ -385,20 +460,19 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
             sampleBytes = s.sampleBytes,
         )
         if (!started) {
-            // NativeEngine.usbAudioStart closes wavFd only if it took ownership; ensure session is closed.
             session.close()
-            recordings.delete(uri)
+            uri?.let { recordings.delete(it) }
             error("NativeEngine.usbAudioStart returned false")
         }
         directSession = session
         directUri = uri
         directInputLabel = inputName
-        _state.value = HardwareCaptureState(recording = true, inputLabel = inputName, diagnostics = baseDiag)
+        _state.value = HardwareCaptureState(recording = !monitorOnly, inputLabel = inputName, diagnostics = baseDiag)
 
         captureThread = Thread({
             val startedMs = System.currentTimeMillis()
             val statsBuf = LongArray(6)
-            while (running.get()) {
+            while (running.get() || monitoring.get()) {
                 NativeEngine.usbAudioStats(statsBuf)
                 val stillRunning = statsBuf[0] != 0L
                 val frames = statsBuf[1]
@@ -408,8 +482,8 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
                 val err = statsBuf[5]
                 val elapsed = System.currentTimeMillis() - startedMs
                 _state.value = HardwareCaptureState(
-                    recording = stillRunning && running.get(),
-                    elapsedMs = elapsed,
+                    recording = !monitorOnly && stillRunning && running.get(),
+                    elapsedMs = if (monitorOnly) 0L else elapsed,
                     peak = peak,
                     inputLabel = inputName,
                     diagnostics = "$baseDiag · ok=$ok empty=$empty err=$err (${frames / session.sampleRate.coerceAtLeast(1)}s)",

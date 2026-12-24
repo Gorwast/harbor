@@ -267,6 +267,45 @@ fun Fm1CompanionSheetContent(
             }
         }
 
+        // 1b. Live FM-1 Audio Thru & Stereo FX Bus
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Tokens.card),
+            border = BorderStroke(1.dp, if (studioState.thruActive) Tokens.green.copy(alpha = 0.55f) else Tokens.line.copy(alpha = 0.55f)),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("FM-1 LIVE AUDIO THRU & FX", style = Eyebrow, color = if (studioState.thruActive) Tokens.green else Tokens.amberHi)
+                SwitchRow(
+                    "Hear FM-1 through phone audio",
+                    studioState.thruActive,
+                    "Routes physical FM-1 USB audio live into Harbor's output + Stereo FX bus",
+                    app.studio::setThruEnabled,
+                )
+                if (studioState.thruActive) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Input Gain: ${(studioState.thruGain * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruGain,
+                            onValueChange = { app.studio.setThruFx(gain = it) },
+                            valueRange = 0f..1.8f,
+                        )
+                        Text("Tape Drive: ${(studioState.thruDrive * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruDrive,
+                            onValueChange = { app.studio.setThruFx(drive = it) },
+                            valueRange = 0f..1f,
+                        )
+                        Text("Ping-Pong Delay: ${(studioState.thruDelay * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Tokens.dim)
+                        Slider(
+                            value = studioState.thruDelay,
+                            onValueChange = { app.studio.setThruFx(delay = it) },
+                            valueRange = 0f..0.7f,
+                        )
+                    }
+                }
+            }
+        }
+
         // 2. Keybed MIDI Out & Dual Mode
         Card(
             shape = RoundedCornerShape(14.dp),
