@@ -50,6 +50,7 @@ import com.markwhite.harbor.ui.screens.SettingsHub
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 enum class Screen { Play, Library, Recordings, Storage, Saves, Midi, Audio, Controls, Help, About, Settings, Editor }
 
@@ -84,6 +85,7 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     val s = app.settings
     var onboarded by remember { mutableStateOf(s.onboarded) }
     if (!onboarded) {
+        BackHandler(enabled = s.onboarded) { onboarded = true }
         Onboarding(app) {
             s.onboarded = true
             onboarded = true
@@ -95,8 +97,13 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     var editorRequest by remember { mutableStateOf<EditorRequest?>(null) }
     val current = stack.last()
     fun go(screen: Screen) {
-        if (screen == Screen.Play) { stack.clear(); stack.add(Screen.Play) }
-        else if (current != screen) stack.add(screen)
+        if (screen == Screen.Play) {
+            stack.clear()
+            stack.add(Screen.Play)
+        } else if (current != screen) {
+            stack.remove(screen)
+            stack.add(screen)
+        }
     }
     fun openEditor(req: EditorRequest) {
         editorRequest = req
@@ -158,17 +165,19 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         harbor.events.collect { e ->
-            when (e) {
-                is HarborEvent.ClockReduced -> {
-                    val r = snackbar.showSnackbar("Running ${e.name} at ${e.mhz} MHz so it plays smoothly on this phone.", actionLabel = "Details",
-                        withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
-                    if (r == SnackbarResult.ActionPerformed) go(Screen.Audio)
-                }
-                is HarborEvent.Message -> snackbar.showSnackbar(e.text)
-                is HarborEvent.Recorded -> {
-                    val r = snackbar.showSnackbar("Saved “${e.name}.${e.ext}” to ${com.markwhite.harbor.data.Recordings.FOLDER_NAME}.", actionLabel = "Share",
-                        withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
-                    if (r == SnackbarResult.ActionPerformed) shareRecording(context, e.uri, e.name, e.ext, e.mime)
+            launch {
+                when (e) {
+                    is HarborEvent.ClockReduced -> {
+                        val r = snackbar.showSnackbar("Running ${e.name} at ${e.mhz} MHz so it plays smoothly on this phone.", actionLabel = "Details",
+                            withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) go(Screen.Audio)
+                    }
+                    is HarborEvent.Message -> snackbar.showSnackbar(e.text)
+                    is HarborEvent.Recorded -> {
+                        val r = snackbar.showSnackbar("Saved “${e.name}.${e.ext}” to ${com.markwhite.harbor.data.Recordings.FOLDER_NAME}.", actionLabel = "Share",
+                            withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) shareRecording(context, e.uri, e.name, e.ext, e.mime)
+                    }
                 }
             }
         }
@@ -233,7 +242,8 @@ fun HarborRoot(app: HarborApp, pending: PendingOpen?, onPendingHandled: () -> Un
                     Screen.Help -> HelpScreen(::back)
                     Screen.About -> AboutScreen(app, ::back)
                     Screen.Settings -> SettingsHub(::go, ::back, onReplaySetup = { onboarded = false })
-                    Screen.Editor -> editorRequest?.let { req -> EditorScreen(app, req, onClose = ::back) } ?: back()
+                    Screen.Editor -> editorRequest?.let { req -> EditorScreen(app, req, onClose = ::back) }
+                        ?: LaunchedEffect(current) { back() }
                 }
             }
         }

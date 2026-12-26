@@ -180,12 +180,16 @@ fun EditorScreen(
         bridge.setTarget(target)
     }
 
+    var closing by remember { mutableStateOf(false) }
     val closeCleanly: () -> Unit = {
-        scope.launch {
-            if (target is EditorTarget.Emulator) {
-                withContext(Dispatchers.IO) { app.harbor.flushSave() }
+        if (!closing) {
+            closing = true
+            scope.launch {
+                if (target is EditorTarget.Emulator) {
+                    withContext(Dispatchers.IO) { app.harbor.flushSave() }
+                }
+                onClose()
             }
-            onClose()
         }
     }
 
@@ -476,7 +480,11 @@ fun EditorScreen(
         // Collapsible 1-octave audition mini-keyboard (C4..C5)
         if (showMiniKeys) {
             HorizontalDivider(color = Tokens.line)
-            val channel = docked?.entry?.id?.let { FirmwareNotes.preferredChannel(it) } ?: 0
+            val channel = if (target is EditorTarget.Physical) {
+                app.settings.midiOutChannel.value and 0x0F
+            } else {
+                docked?.entry?.id?.let { FirmwareNotes.preferredChannel(it) } ?: 0
+            }
             AuditionMiniKeyboard(
                 onNote = { note, down -> bridge.sendAuditionNote(note, down, channel) },
             )
@@ -519,7 +527,7 @@ private fun TargetPill(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .background(if (selected) Tokens.amber else Color.Transparent)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {

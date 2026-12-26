@@ -33,20 +33,25 @@ class PlaybackService : Service() {
         val app = application as HarborApp
         when (intent?.action) {
             ACTION_STOP -> {
+                app.studio.stop()
                 app.harbor.stopRecording()
                 app.harbor.pause()
                 stopNow()
                 return START_NOT_STICKY
             }
             ACTION_CLIENTS_GONE -> {
+                if (app.inForeground) {
+                    stopNow()
+                    return START_NOT_STICKY
+                }
                 // the last app disconnected: stop after 30 s unless asked to keep playing
-                if (!app.settings.keepPlayingInBackground.value && !app.inForeground) handler.postDelayed(stopLater, 30_000)
+                if (!app.settings.keepPlayingInBackground.value) handler.postDelayed(stopLater, 30_000)
             }
             else -> handler.removeCallbacks(stopLater)
         }
         app.harbor.ensureStarted()
         app.harbor.resumeLast()
-        if (app.harbor.isPaused) app.harbor.resume()
+        if (intent?.action == ACTION_CLIENT && app.harbor.isPaused) app.harbor.resume()
         startForeground(NOTIFICATION_ID, notification(intent?.action == ACTION_CLIENT || HarborMidiService.clients.value > 0),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         return START_NOT_STICKY
@@ -54,6 +59,10 @@ class PlaybackService : Service() {
 
     private fun stopNow() {
         handler.removeCallbacks(stopLater)
+        val app = application as HarborApp
+        if (!app.inForeground && !app.settings.keepPlayingInBackground.value) {
+            app.harbor.pause()
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

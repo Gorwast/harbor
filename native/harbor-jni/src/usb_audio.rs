@@ -181,6 +181,10 @@ pub fn start(
     #[cfg(target_pointer_width = "64")]
     const _: () = assert!(std::mem::offset_of!(IsoUrb, iso_frame_desc) == 56);
 
+    // wav_fd < 0 means monitor/thru-only mode (hear FM-1 live through app without writing a WAV).
+    // Wrap wav_fd immediately so any early validation Err closes it instead of leaking the fd.
+    let wav_file = if wav_fd >= 0 { Some(unsafe { File::from_raw_fd(wav_fd) }) } else { None };
+
     if usb_fd < 0 {
         return Err("invalid usb file descriptor".into());
     }
@@ -190,9 +194,6 @@ pub fn start(
     if sample_bytes != 2 && sample_bytes != 3 {
         return Err(format!("unsupported UAC1 sample_bytes={sample_bytes}"));
     }
-
-    // wav_fd < 0 means monitor/thru-only mode (hear FM-1 live through app without writing a WAV).
-    let wav_file = if wav_fd >= 0 { Some(unsafe { File::from_raw_fd(wav_fd) }) } else { None };
     let out_ch: u16 = if channels == 1 { 1 } else { 2 };
     if let Ok(p) = thru.lock() {
         p.params.set_input_rate(sample_rate);
@@ -294,6 +295,7 @@ pub fn start(
                 }
 
                 // Drain all completed URBs without blocking.
+                let mut fatal_urb_err = false;
                 loop {
                     let mut reaped: *mut IsoUrb = std::ptr::null_mut();
                     let rc = unsafe { libc::ioctl(usb_fd, USBDEVFS_REAPURBNDELAY, &mut reaped as *mut *mut IsoUrb) };
@@ -303,6 +305,7 @@ pub fn start(
                             break;
                         }
                         log::warn!("uac1: REAPURBNDELAY failed: {err}");
+                        fatal_urb_err = true;
                         break;
                     }
                     if reaped.is_null() {
@@ -388,6 +391,10 @@ pub fn start(
                             log::warn!("uac1: resubmit URB #{idx} failed: {}", std::io::Error::last_os_error());
                         }
                     }
+                }
+                if fatal_urb_err || !in_flight.iter().any(|&f| f) {
+                    log::warn!("uac1: no URBs remaining in flight; exiting capture loop");
+                    break;
                 }
             }
 

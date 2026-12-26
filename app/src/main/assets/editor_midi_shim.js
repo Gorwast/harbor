@@ -126,12 +126,22 @@
     for (const info of ports) {
       const existingIn = access.inputs.get(info.id);
       if (!existingIn || existingIn.name !== info.name) {
+        if (existingIn) {
+          existingIn.state = "disconnected";
+          existingIn.connection = "closed";
+          access.dispatchEvent({ type: "statechange", port: existingIn, target: access });
+        }
         const inp = new HarborMIDIInput(info);
         access.inputs.set(info.id, inp);
         access.dispatchEvent({ type: "statechange", port: inp, target: access });
       }
       const existingOut = access.outputs.get(info.id);
       if (!existingOut || existingOut.name !== info.name) {
+        if (existingOut) {
+          existingOut.state = "disconnected";
+          existingOut.connection = "closed";
+          access.dispatchEvent({ type: "statechange", port: existingOut, target: access });
+        }
         const out = new HarborMIDIOutput(info);
         access.outputs.set(info.id, out);
         access.dispatchEvent({ type: "statechange", port: out, target: access });
@@ -150,7 +160,7 @@
       const now = performance.now();
       for (const acc of activeAccesses) {
         const inp = acc.inputs.get(msg.portId);
-        if (inp) {
+        if (inp && inp.connection !== "closed") {
           inp.dispatchEvent({
             type: "midimessage",
             data: bytes,

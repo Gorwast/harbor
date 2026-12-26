@@ -372,9 +372,33 @@ class Recordings(private val context: Context) {
         if (recoveredAny) notifyChanged()
     }
 
-    /** Write the RIFF and data sizes from the file's length; false if it holds no audio. */
+    /** Write RIFF/WAV or AIFF sizes from the file's length; false if it holds no audio. */
     private fun fixSizes(ch: java.nio.channels.FileChannel): Boolean {
-        val data = ((ch.size() - 44).coerceIn(0, 0xFFFF_FFFFL - 36) / 4) * 4
+        val total = ch.size()
+        if (total < 12) return false
+        val magicBuf = ByteBuffer.allocate(4)
+        ch.read(magicBuf, 0)
+        magicBuf.flip()
+        val magic = String(magicBuf.array(), Charsets.US_ASCII)
+        if (magic == "FORM") {
+            // AIFF (54-byte header, big-endian, 16-bit stereo = 4 bytes/frame)
+            val data = ((total - 54).coerceIn(0, 0xFFFF_FFFFL - 46) / 4) * 4
+            if (data == 0L) return false
+            fun be32(v: Long) = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(v.toInt()).also { it.flip() }
+            ch.write(be32(46 + data), 4)
+            ch.write(be32(data / 4), 22)
+            ch.write(be32(8 + data), 42)
+            ch.force(true)
+            return true
+        }
+        // WAV (44-byte header, little-endian)
+        if (total < 44) return false
+        val bpsBuf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
+        ch.read(bpsBuf, 34)
+        bpsBuf.flip()
+        val bitsPerSample = bpsBuf.short.toInt() and 0xFFFF
+        val frameBytes = if (bitsPerSample == 24) 6L else 4L
+        val data = ((total - 44).coerceIn(0, 0xFFFF_FFFFL - 36) / frameBytes) * frameBytes
         if (data == 0L) return false
         fun u32(v: Long) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v.toInt()).also { it.flip() }
         ch.write(u32(36 + data), 4)

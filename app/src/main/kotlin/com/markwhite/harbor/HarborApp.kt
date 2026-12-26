@@ -78,9 +78,10 @@ class HarborApp : Application() {
 
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
-                // a recording carries on in the background: leaving the app shouldn't cut the take
-                val keep = settings.keepPlayingInBackground.value || HarborMidiService.clients.value > 0 || harbor.isRecording || studio.isRecording
-                if (harbor.docked.value == null) return
+                // a recording or live Thru carries on in the background: leaving the app shouldn't cut the take
+                val studioActive = studio.isRecording || studio.state.value.thruActive
+                val keep = settings.keepPlayingInBackground.value || HarborMidiService.clients.value > 0 || harbor.isRecording || studioActive
+                if (harbor.docked.value == null && !studioActive) return
                 if (keep) {
                     PlaybackService.startBackground(this@HarborApp)
                 } else {

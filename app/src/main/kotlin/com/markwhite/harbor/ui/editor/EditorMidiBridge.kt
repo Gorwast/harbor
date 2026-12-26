@@ -95,6 +95,7 @@ class EditorMidiBridge(
                 lastReportedPortName = newTarget.name
                 onPortNameChanged(newTarget.name)
                 pushPortsToJs()
+                startPhysicalWatch(newTarget.deviceId)
             }
         }
     }
@@ -122,6 +123,26 @@ class EditorMidiBridge(
         midi.setEditorDevice(null, null)
     }
 
+    private fun startPhysicalWatch(deviceId: Int) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            var connected = true
+            midi.outTargets.collect { targets ->
+                val cur = targets.firstOrNull { it.id == deviceId && it.connected }
+                if (cur == null && connected) {
+                    connected = false
+                    onPortNameChanged(null)
+                    pushPortsToJs(physicalConnected = false)
+                } else if (cur == null) {
+                    // Auto-rebind if a physical FM-1 is replugged under a new Android deviceId.
+                    val replacement = midi.preferredPhysicalTarget()
+                    if (replacement != null) {
+                        setTarget(EditorTarget.Physical(replacement.id, replacement.name))
+                    }
+                }
+            }
+        }
+    }
     private fun startEmulatorPoll() {
         pollJob?.cancel()
         pollJob = scope.launch {
@@ -166,7 +187,7 @@ class EditorMidiBridge(
         }
     }
 
-    private fun pushPortsToJs() {
+    private fun pushPortsToJs(physicalConnected: Boolean = true) {
         val proxy = replyProxy ?: return
         val arr = JSONArray()
         when (val t = target) {
@@ -181,11 +202,13 @@ class EditorMidiBridge(
                 }
             }
             is EditorTarget.Physical -> {
-                arr.put(JSONObject().apply {
-                    put("id", PHYSICAL_PORT_ID)
-                    put("name", t.name)
-                    put("manufacturer", "M-VAVE")
-                })
+                if (physicalConnected && midi.outTargets.value.any { it.id == t.deviceId && it.connected }) {
+                    arr.put(JSONObject().apply {
+                        put("id", PHYSICAL_PORT_ID)
+                        put("name", t.name)
+                        put("manufacturer", "M-VAVE")
+                    })
+                }
             }
         }
         val payload = JSONObject().apply {
@@ -212,7 +235,10 @@ class EditorMidiBridge(
         fun originOf(url: String): String? = runCatching {
             val u = URI(url)
             if (u.scheme != "http" && u.scheme != "https") return null
-            "${u.scheme}://${u.authority}"
+            val host = u.host ?: return null
+            val defaultPort = if (u.scheme == "https") 443 else 80
+            val portSuffix = if (u.port != -1 && u.port != defaultPort) ":${u.port}" else ""
+            "${u.scheme}://$host$portSuffix"
         }.getOrNull()
     }
 }

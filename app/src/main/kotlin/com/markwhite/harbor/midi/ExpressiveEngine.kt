@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -159,10 +160,14 @@ class ExpressiveEngine(
     private val _state = MutableStateFlow(ExpressiveState())
     val state: StateFlow<ExpressiveState> = _state
 
+    private data class HeldNote(val note: Int, val channel: Int, val sendEmu: Boolean, val sendHw: Boolean)
+
     private var nativeOpened = false
-    private val heldNotes = LinkedHashSet<Int>()
+    private val heldNotes = LinkedHashMap<Int, HeldNote>()
     private val noteLock = Any()
     private var arpJob: Job? = null
+    @Volatile private var arpGeneration = 0L
+    private val strumJobs = java.util.concurrent.ConcurrentHashMap<Int, Job>()
     private var lastStrumIndex = -1
     private var lastSlideSentMs = 0L
     private var lastSlideVal = -1
@@ -192,14 +197,27 @@ class ExpressiveEngine(
         }
     }
 
-    private fun sendNoteOn(note: Int, velocity: Int) {
-        val ch = channel()
-        dispatchMidi(byteArrayOf((0x90 or ch).toByte(), (note and 0x7F).toByte(), velocity.coerceIn(1, 127).toByte()))
+    private fun dispatchMidiTo(bytes: ByteArray, sendEmu: Boolean, sendHw: Boolean) {
+        if (sendEmu) {
+            ensureNativeOpen()
+            NativeEngine.midiData(EXPRESSIVE_SOURCE_ID, bytes, 0, bytes.size, System.nanoTime())
+        }
+        if (sendHw) {
+            midi.sendRaw(bytes)
+        }
     }
 
-    private fun sendNoteOff(note: Int) {
+    private fun sendNoteOn(note: Int, velocity: Int): HeldNote {
         val ch = channel()
-        dispatchMidi(byteArrayOf((0x80 or ch).toByte(), (note and 0x7F).toByte(), 0))
+        val mode = settings.midiOutMode.value
+        val sendEmu = mode != MidiOutMode.HardwareOnly
+        val sendHw = mode == MidiOutMode.DualLayered || mode == MidiOutMode.HardwareOnly
+        dispatchMidiTo(byteArrayOf((0x90 or ch).toByte(), (note and 0x7F).toByte(), velocity.coerceIn(1, 127).toByte()), sendEmu, sendHw)
+        return HeldNote(note, ch, sendEmu, sendHw)
+    }
+
+    private fun sendNoteOff(held: HeldNote) {
+        dispatchMidiTo(byteArrayOf((0x80 or held.channel).toByte(), (held.note and 0x7F).toByte(), 0), held.sendEmu, held.sendHw)
     }
 
     // ---------------------------------------------------------- Configuration
@@ -252,11 +270,10 @@ class ExpressiveEngine(
         if (st.arpMode == ArpMode.Off) {
             stopArp()
             synchronized(noteLock) {
-                for (n in heldNotes) sendNoteOff(n)
+                for (h in heldNotes.values) sendNoteOff(h)
                 heldNotes.clear()
                 for (n in notes) {
-                    sendNoteOn(n, 98)
-                    heldNotes.add(n)
+                    heldNotes[n] = sendNoteOn(n, 98)
                 }
             }
         } else {
@@ -270,12 +287,13 @@ class ExpressiveEngine(
         _state.value = _state.value.copy(activeDegree = null)
         stopArp()
         synchronized(noteLock) {
-            for (n in heldNotes) sendNoteOff(n)
+            for (h in heldNotes.values) sendNoteOff(h)
             heldNotes.clear()
         }
     }
 
     private fun stopArp() {
+        arpGeneration++
         arpJob?.cancel()
         arpJob = null
     }
@@ -293,6 +311,7 @@ class ExpressiveEngine(
         // Euclidean-like 8-step accent/rest mask for Generative mode (5 hits in 8 steps).
         val euclidMask = booleanArrayOf(true, false, true, true, false, true, true, false)
 
+        val gen = arpGeneration
         arpJob = scope.launch {
             var step = 0
             while (isActive) {
@@ -316,12 +335,13 @@ class ExpressiveEngine(
                         if (step % palette.size == 0) 108 else 90
                     }
                     synchronized(noteLock) {
-                        sendNoteOn(note, vel)
-                        heldNotes.add(note)
+                        if (arpGeneration != gen) return@launch
+                        heldNotes.remove(note)?.let { sendNoteOff(it) }
+                        heldNotes[note] = sendNoteOn(note, vel)
                     }
                     delay(gateMs)
                     synchronized(noteLock) {
-                        if (heldNotes.remove(note)) sendNoteOff(note)
+                        heldNotes.remove(note)?.let { sendNoteOff(it) }
                     }
                     delay((stepMs - gateMs).coerceAtLeast(10L))
                 } else {
@@ -345,11 +365,18 @@ class ExpressiveEngine(
         lastStrumIndex = idx
         val note = palette[idx]
         val vel = (84 + (normalizedX * 32f).roundToInt()).coerceIn(60, 120)
-        sendNoteOn(note, vel)
-        scope.launch {
-            delay(460L)
-            sendNoteOff(note)
+        strumJobs.remove(note)?.cancel()
+        val held = sendNoteOn(note, vel)
+        lateinit var job: Job
+        job = scope.launch {
+            try {
+                delay(460L)
+                sendNoteOff(held)
+            } finally {
+                strumJobs.remove(note, job)
+            }
         }
+        strumJobs[note] = job
     }
 
     fun strumRelease() {
@@ -419,6 +446,9 @@ class ExpressiveEngine(
 
     fun close() {
         releaseAll()
+        for ((_, job) in strumJobs) job.cancel()
+        strumJobs.clear()
+        scope.cancel()
         if (nativeOpened) {
             nativeOpened = false
             NativeEngine.midiClose(EXPRESSIVE_SOURCE_ID)

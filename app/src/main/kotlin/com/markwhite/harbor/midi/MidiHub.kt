@@ -80,6 +80,7 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     val clockRunning: StateFlow<Boolean> = _clockRunning
 
     private val infos = ConcurrentHashMap<Int, MidiDeviceInfo>()
+    private val opening = ConcurrentHashMap.newKeySet<Int>()
     private val open = ConcurrentHashMap<Int, Pair<MidiDevice, List<MidiOutputPort>>>()
     private val outPorts = ConcurrentHashMap<Int, MidiInputPort>()
     private val activityAt = ConcurrentHashMap<Int, Long>()
@@ -87,9 +88,8 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     private val editorSendExec = Executors.newSingleThreadExecutor { r -> Thread(r, "HarborMidiEditorTx").apply { isDaemon = true } }
     @Volatile private var editorDeviceId: Int? = null
     @Volatile private var editorCallback: ((ByteArray) -> Unit)? = null
-    private val editorRxLock = Any()
-    private val editorSysexBuf = java.io.ByteArrayOutputStream()
-    private var inEditorSysex = false
+    @Volatile private var clockGeneration = 0L
+    private val clockLock = Any()
     private var clockFuture: ScheduledFuture<*>? = null
     private var usbToComputer = false
     private var started = false
@@ -166,14 +166,21 @@ class MidiHub(private val context: Context, private val settings: Settings) {
 
     private fun removed(d: MidiDeviceInfo) {
         infos.remove(d.id)
+        opening.remove(d.id)
+        if (editorDeviceId == d.id) {
+            editorDeviceId = null
+        }
         closeDevice(d.id)
         publish()
         refreshUsbHint()
     }
 
     private fun openDevice(d: MidiDeviceInfo) {
-        if (open.containsKey(d.id) || manager == null) return
+        val existingPorts = open[d.id]?.second
+        if ((existingPorts != null && existingPorts.isNotEmpty()) || manager == null) return
+        if (!opening.add(d.id)) return
         manager.openDevice(d, { device ->
+            opening.remove(d.id)
             if (device == null) {
                 Log.w(TAG, "could not open ${nameOf(d)}")
                 return@openDevice
@@ -183,31 +190,48 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     }
 
     private fun connect(d: MidiDeviceInfo, device: MidiDevice) {
+        if (!infos.containsKey(d.id)) {
+            runCatching { device.close() }
+            return
+        }
+        // Close any stale open handle before replacing it (e.g. BLE reconnect or concurrent open).
+        closeDevice(d.id)
         val source = d.id
         val key = keyOf(d)
+        val enabled = settings.midiEnabled(key) ?: true
         val mapping = settings.midiMapping(key, nameOf(d))
-        NativeEngine.midiOpen(source, settings.midiRemap(key))
-        NativeEngine.midiMap(source, mapping.toNativeRules(), mapping.knobMode.ordinal, mapping.sensitivity.ordinal)
-        val ports = (0 until d.outputPortCount).mapNotNull { device.openOutputPort(it) }
-        val receiver = object : MidiReceiver() {
-            override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                if (editorDeviceId == source) {
-                    handleEditorIncoming(msg, offset, count)
-                    val now = System.nanoTime()
-                    activityAt[source] = now
-                    _activity.value = now
-                    return
+        val ports = if (enabled) {
+            NativeEngine.midiOpen(source, settings.midiRemap(key))
+            NativeEngine.midiMap(source, mapping.toNativeRules(), mapping.knobMode.ordinal, mapping.sensitivity.ordinal)
+            (0 until d.outputPortCount).mapNotNull { device.openOutputPort(it) }.onEach { port ->
+                val sysexBuf = java.io.ByteArrayOutputStream()
+                var inSysex = false
+                val receiver = object : MidiReceiver() {
+                    override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                        if (editorDeviceId == source) {
+                            handleEditorIncoming(sysexBuf, inSysex, { inSysex = it }, msg, offset, count)
+                            val now = System.nanoTime()
+                            activityAt[source] = now
+                            _activity.value = now
+                            return
+                        }
+                        // Only EmulatedOnly and DualLayered feed incoming MIDI to Harbor's emulated synth.
+                        val mode = settings.midiOutMode.value
+                        if (mode == com.markwhite.harbor.data.MidiOutMode.Independent ||
+                            mode == com.markwhite.harbor.data.MidiOutMode.HardwareOnly
+                        ) return
+                        if (NativeEngine.midiData(source, msg, offset, count, timestamp)) {
+                            val now = System.nanoTime()
+                            activityAt[source] = now
+                            _activity.value = now
+                        }
+                    }
                 }
-                // In Independent mode, external MIDI devices do not trigger Harbor's emulated synth.
-                if (settings.midiOutMode.value == com.markwhite.harbor.data.MidiOutMode.Independent) return
-                if (NativeEngine.midiData(source, msg, offset, count, timestamp)) {
-                    val now = System.nanoTime()
-                    activityAt[source] = now
-                    _activity.value = now
-                }
+                port.connect(receiver)
             }
+        } else {
+            emptyList()
         }
-        ports.forEach { it.connect(receiver) }
         if (d.inputPortCount > 0) {
             device.openInputPort(0)?.let { outPorts[d.id] = it }
         }
@@ -218,7 +242,7 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     private fun closeDevice(id: Int) {
         outPorts.remove(id)?.let { runCatching { it.close() } }
         val (device, ports) = open.remove(id) ?: return
-        NativeEngine.midiClose(id) // release what it held: no stuck notes
+        if (ports.isNotEmpty()) NativeEngine.midiClose(id) // release what it held: no stuck notes
         ports.forEach { runCatching { it.close() } }
         runCatching { device.close() }
         publish()
@@ -227,13 +251,38 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     fun setEnabled(source: MidiSource, on: Boolean) {
         settings.setMidiEnabled(source.key, on)
         val d = infos[source.id] ?: return
-        if (on) openDevice(d) else closeDevice(d.id)
+        if (on) {
+            // Reopen cleanly so output ports are attached while preserving any active outPort.
+            openDevice(d)
+        } else {
+            // Close only incoming ports; keep outPorts open so MIDI Out & Clock stay live.
+            val prev = open[d.id]
+            if (prev != null && prev.second.isNotEmpty()) {
+                NativeEngine.midiClose(d.id)
+                prev.second.forEach { runCatching { it.close() } }
+                if (outPorts.containsKey(d.id)) {
+                    open[d.id] = prev.first to emptyList()
+                } else {
+                    open.remove(d.id)
+                    runCatching { prev.first.close() }
+                }
+            }
+        }
         publish()
     }
 
     fun setRemap(source: MidiSource, ch: Int) {
         settings.setMidiRemap(source.key, ch)
-        NativeEngine.midiRemap(source.id, ch)
+        val entry = open[source.id]
+        if (entry != null && entry.second.isNotEmpty()) {
+            // Release any held notes on the previous channel before switching remap.
+            NativeEngine.midiClose(source.id)
+            NativeEngine.midiOpen(source.id, ch)
+            val mapping = settings.midiMapping(source.key, source.name)
+            NativeEngine.midiMap(source.id, mapping.toNativeRules(), mapping.knobMode.ordinal, mapping.sensitivity.ordinal)
+        } else {
+            NativeEngine.midiRemap(source.id, ch)
+        }
         publish()
     }
 
@@ -276,11 +325,15 @@ class MidiHub(private val context: Context, private val settings: Settings) {
 
     // ---------------------------------------------------------- MIDI Out & Clock/Transport
 
-    /** Send raw MIDI bytes to all open external MIDI output ports (e.g. physical FM-1). */
+    /** Send raw MIDI bytes to connected physical MIDI output ports (USB/BLE), avoiding DAW/app echo loops. */
     fun sendRaw(bytes: ByteArray) {
         val ts = System.nanoTime()
-        for (port in outPorts.values) {
-            runCatching { port.send(bytes, 0, bytes.size, ts) }
+        for ((id, port) in outPorts) {
+            val d = infos[id] ?: continue
+            val kind = kindOf(d)
+            if (kind == SourceKind.Usb || kind == SourceKind.Bluetooth) {
+                runCatching { port.send(bytes, 0, bytes.size, ts) }
+            }
         }
     }
 
@@ -291,15 +344,11 @@ class MidiHub(private val context: Context, private val settings: Settings) {
      * emulator and control mappings). Pass `null` to end the editor session.
      */
     fun setEditorDevice(deviceId: Int?, onMessage: ((ByteArray) -> Unit)?) {
-        synchronized(editorRxLock) {
-            editorDeviceId = deviceId
-            editorCallback = onMessage
-            editorSysexBuf.reset()
-            inEditorSysex = false
-        }
+        editorDeviceId = deviceId
+        editorCallback = onMessage
         if (deviceId != null) {
             infos[deviceId]?.let { d ->
-                if (!open.containsKey(deviceId)) openDevice(d)
+                if (!open.containsKey(deviceId) || !outPorts.containsKey(deviceId)) openDevice(d)
             }
         }
     }
@@ -308,11 +357,20 @@ class MidiHub(private val context: Context, private val settings: Settings) {
     fun sendToDevice(deviceId: Int, bytes: ByteArray) {
         if (bytes.isEmpty()) return
         editorSendExec.execute {
-            val port = outPorts[deviceId] ?: return@execute
+            var port = outPorts[deviceId]
+            if (port == null && opening.contains(deviceId)) {
+                // Wait briefly for an in-flight async openDevice() so initial editor SysEx isn't dropped.
+                repeat(20) {
+                    Thread.sleep(25L)
+                    port = outPorts[deviceId]
+                    if (port != null || !opening.contains(deviceId)) return@repeat
+                }
+            }
+            val targetPort = port ?: return@execute
             val chunks = chunkMidiBytes(bytes, MAX_EDITOR_SYSEX_CHUNK)
             for (i in chunks.indices) {
                 val c = chunks[i]
-                runCatching { port.send(c, 0, c.size, System.nanoTime()) }
+                runCatching { targetPort.send(c, 0, c.size, System.nanoTime()) }
                 if (chunks.size > 1 && i + 1 < chunks.size) {
                     runCatching { Thread.sleep(2L) }
                 }
@@ -325,49 +383,57 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         _outTargets.value.firstOrNull { it.isFm1 && it.connected }
             ?: _outTargets.value.firstOrNull { it.connected }
 
-    private fun handleEditorIncoming(msg: ByteArray, offset: Int, count: Int) {
+    private fun handleEditorIncoming(
+        sysexBuf: java.io.ByteArrayOutputStream,
+        initialInSysex: Boolean,
+        setInSysex: (Boolean) -> Unit,
+        msg: ByteArray,
+        offset: Int,
+        count: Int,
+    ) {
         val cb = editorCallback ?: return
         if (count <= 0) return
         val completed = mutableListOf<ByteArray>()
-        synchronized(editorRxLock) {
-            var i = offset
-            val end = (offset + count).coerceAtMost(msg.size)
-            while (i < end) {
-                val b = msg[i].toInt() and 0xFF
-                if (inEditorSysex) {
-                    if (b >= 0xF8) {
-                        // Real-time byte interleaved inside SysEx
-                        completed.add(byteArrayOf(b.toByte()))
-                    } else if (b == 0xF7) {
-                        editorSysexBuf.write(0xF7)
-                        completed.add(editorSysexBuf.toByteArray())
-                        editorSysexBuf.reset()
-                        inEditorSysex = false
-                    } else if (b >= 0x80) {
-                        // Aborted SysEx, new status byte starts
-                        editorSysexBuf.reset()
-                        inEditorSysex = false
-                        continue
-                    } else {
-                        editorSysexBuf.write(b)
-                    }
-                    i++
+        var inSysex = initialInSysex
+        var i = offset
+        val end = (offset + count).coerceAtMost(msg.size)
+        while (i < end) {
+            val b = msg[i].toInt() and 0xFF
+            if (inSysex) {
+                if (b >= 0xF8) {
+                    completed.add(byteArrayOf(b.toByte()))
+                } else if (b == 0xF7) {
+                    sysexBuf.write(0xF7)
+                    completed.add(sysexBuf.toByteArray())
+                    sysexBuf.reset()
+                    inSysex = false
+                } else if (b >= 0x80) {
+                    sysexBuf.reset()
+                    inSysex = false
                     continue
-                }
-                if (b == 0xF0) {
-                    editorSysexBuf.reset()
-                    editorSysexBuf.write(0xF0)
-                    inEditorSysex = true
-                    i++
+                } else if (sysexBuf.size() < MAX_EDITOR_RX_SYSEX_BYTES) {
+                    sysexBuf.write(b)
                 } else {
-                    // Forward remaining non-SysEx bytes as a chunk (Android delivers framed messages)
-                    var nextSysex = i + 1
-                    while (nextSysex < end && (msg[nextSysex].toInt() and 0xFF) != 0xF0) nextSysex++
-                    completed.add(msg.copyOfRange(i, nextSysex))
-                    i = nextSysex
+                    // Guard against malformed SysEx streams missing 0xF7.
+                    sysexBuf.reset()
+                    inSysex = false
                 }
+                i++
+                continue
+            }
+            if (b == 0xF0) {
+                sysexBuf.reset()
+                sysexBuf.write(0xF0)
+                inSysex = true
+                i++
+            } else {
+                var nextSysex = i + 1
+                while (nextSysex < end && (msg[nextSysex].toInt() and 0xFF) != 0xF0) nextSysex++
+                completed.add(msg.copyOfRange(i, nextSysex))
+                i = nextSysex
             }
         }
+        setInSysex(inSysex)
         for (frame in completed) cb(frame)
     }
 
@@ -386,50 +452,75 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         sendRaw(byteArrayOf(status.toByte(), 123.toByte(), 0))
     }
 
+    private fun clockShouldFeedEmulator(): Boolean {
+        val mode = settings.midiOutMode.value
+        return mode != com.markwhite.harbor.data.MidiOutMode.HardwareOnly &&
+            mode != com.markwhite.harbor.data.MidiOutMode.Independent
+    }
+
     /** Start 24 PPQN MIDI Clock & Transport (sends MIDI Start 0xFA + periodic 0xF8 ticks). */
-    @Synchronized
     fun startClock(bpm: Int = settings.midiClockBpm.value) {
-        val clamped = bpm.coerceIn(40, 240)
-        settings.setMidiClockBpm(clamped)
-        clockFuture?.cancel(false)
-        val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
-        val startByte = byteArrayOf(0xFA.toByte())
-        val tickByte = byteArrayOf(0xF8.toByte())
-        sendRaw(startByte)
-        // Also feed clock into Harbor's emulated FM-1 so Dual/Layered mode stays in lockstep.
-        NativeEngine.midiData(CLOCK_SOURCE_ID, startByte, 0, 1, System.nanoTime())
-        clockFuture = clockExec.scheduleAtFixedRate({
-            sendRaw(tickByte)
-            NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
-        }, periodNs, periodNs, TimeUnit.NANOSECONDS)
-        _clockRunning.value = true
+        synchronized(clockLock) {
+            val clamped = bpm.coerceIn(40, 240)
+            settings.setMidiClockBpm(clamped)
+            clockFuture?.cancel(false)
+            val gen = ++clockGeneration
+            val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
+            val startByte = byteArrayOf(0xFA.toByte())
+            val tickByte = byteArrayOf(0xF8.toByte())
+            sendRaw(startByte)
+            if (clockShouldFeedEmulator()) {
+                NativeEngine.midiData(CLOCK_SOURCE_ID, startByte, 0, 1, System.nanoTime())
+            }
+            clockFuture = clockExec.scheduleAtFixedRate({
+                synchronized(clockLock) {
+                    if (clockGeneration != gen) return@scheduleAtFixedRate
+                    sendRaw(tickByte)
+                    if (clockShouldFeedEmulator()) {
+                        NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
+                    }
+                }
+            }, periodNs, periodNs, TimeUnit.NANOSECONDS)
+            _clockRunning.value = true
+        }
     }
 
     /** Stop MIDI Clock & Transport (sends MIDI Stop 0xFC). */
-    @Synchronized
     fun stopClock() {
-        clockFuture?.cancel(false)
-        clockFuture = null
-        if (_clockRunning.value) {
-            val stopByte = byteArrayOf(0xFC.toByte())
-            sendRaw(stopByte)
-            NativeEngine.midiData(CLOCK_SOURCE_ID, stopByte, 0, 1, System.nanoTime())
+        synchronized(clockLock) {
+            clockGeneration++
+            clockFuture?.cancel(false)
+            clockFuture = null
+            if (_clockRunning.value) {
+                val stopByte = byteArrayOf(0xFC.toByte())
+                sendRaw(stopByte)
+                if (clockShouldFeedEmulator()) {
+                    NativeEngine.midiData(CLOCK_SOURCE_ID, stopByte, 0, 1, System.nanoTime())
+                }
+            }
+            _clockRunning.value = false
         }
-        _clockRunning.value = false
     }
 
-    @Synchronized
     fun setClockBpm(bpm: Int) {
-        val clamped = bpm.coerceIn(40, 240)
-        settings.setMidiClockBpm(clamped)
-        if (_clockRunning.value) {
-            clockFuture?.cancel(false)
-            val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
-            val tickByte = byteArrayOf(0xF8.toByte())
-            clockFuture = clockExec.scheduleAtFixedRate({
-                sendRaw(tickByte)
-                NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
-            }, periodNs, periodNs, TimeUnit.NANOSECONDS)
+        synchronized(clockLock) {
+            val clamped = bpm.coerceIn(40, 240)
+            settings.setMidiClockBpm(clamped)
+            if (_clockRunning.value) {
+                clockFuture?.cancel(false)
+                val gen = ++clockGeneration
+                val periodNs = 60_000_000_000L / (clamped.toLong() * 24L)
+                val tickByte = byteArrayOf(0xF8.toByte())
+                clockFuture = clockExec.scheduleAtFixedRate({
+                    synchronized(clockLock) {
+                        if (clockGeneration != gen) return@scheduleAtFixedRate
+                        sendRaw(tickByte)
+                        if (clockShouldFeedEmulator()) {
+                            NativeEngine.midiData(CLOCK_SOURCE_ID, tickByte, 0, 1, System.nanoTime())
+                        }
+                    }
+                }, periodNs, periodNs, TimeUnit.NANOSECONDS)
+            }
         }
     }
 
@@ -466,7 +557,7 @@ class MidiHub(private val context: Context, private val settings: Settings) {
             MidiSource(
                 id = d.id, key = key, name = name, kind = kindOf(d),
                 enabled = settings.midiEnabled(key) ?: true, remap = settings.midiRemap(key),
-                connected = open.containsKey(d.id), lastActivity = activityAt[d.id] ?: 0,
+                connected = open[d.id]?.second?.isNotEmpty() == true, lastActivity = activityAt[d.id] ?: 0,
                 mapping = settings.midiMapping(key, name),
             )
         }
@@ -509,6 +600,7 @@ class MidiHub(private val context: Context, private val settings: Settings) {
         private const val TAG = "MidiHub"
         private const val CLOCK_SOURCE_ID = 9001
         const val MAX_EDITOR_SYSEX_CHUNK = 1024
+        private const val MAX_EDITOR_RX_SYSEX_BYTES = 1024 * 1024
         /** Split a MIDI/SysEx buffer into slices of at most [maxBytes] for Android's MidiInputPort. */
         fun chunkMidiBytes(bytes: ByteArray, maxBytes: Int = MAX_EDITOR_SYSEX_CHUNK): List<ByteArray> {
             if (bytes.size <= maxBytes) return listOf(bytes)

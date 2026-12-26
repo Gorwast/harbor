@@ -116,6 +116,8 @@ fun Keybed(
     val pressed = remember { mutableStateListOf<Boolean>().apply { repeat(Fm1Panel.KEY_COUNT) { add(false) } } }
     val pressVel = remember { mutableStateListOf<Float>().apply { repeat(Fm1Panel.KEY_COUNT) { add(1f) } } }
     val holds = remember { IntArray(Fm1Panel.KEY_COUNT) }
+    val holdEmu = remember { BooleanArray(Fm1Panel.KEY_COUNT) }
+    val holdHw = remember { BooleanArray(Fm1Panel.KEY_COUNT) }
     val view = LocalView.current
     val p by rememberUpdatedState(prefs)
     val inp by rememberUpdatedState(input)
@@ -125,9 +127,11 @@ fun Keybed(
         val before = holds[n]
         holds[n] = (before + if (down) 1 else -1).coerceAtLeast(0)
         val midiNote = 53 + n // F3..G5
-        val sendEmu = p.midiOutMode != MidiOutMode.HardwareOnly
-        val sendHw = p.midiOutMode == MidiOutMode.DualLayered || p.midiOutMode == MidiOutMode.HardwareOnly
         if (before == 0 && holds[n] == 1) {
+            val sendEmu = p.midiOutMode != MidiOutMode.HardwareOnly
+            val sendHw = p.midiOutMode == MidiOutMode.DualLayered || p.midiOutMode == MidiOutMode.HardwareOnly
+            holdEmu[n] = sendEmu
+            holdHw[n] = sendHw
             pressed[n] = true
             pressVel[n] = level
             val vel = if (p.velocityKeys) (15f + Math.pow(level.coerceIn(0f, 1f).toDouble(), 1.15).toFloat() * 112f).toInt().coerceIn(1, 127) else 100
@@ -144,11 +148,13 @@ fun Keybed(
             if (p.hapticKeys) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         } else if (before > 0 && holds[n] == 0) {
             pressed[n] = false
-            if (sendEmu) {
+            if (holdEmu[n]) {
                 if (p.velocityKeys) inp.touchVelocityKey(n, false, 0f)
                 else inp.key(Fm1Panel.FIRST_KEY_ID + n, false)
             }
-            if (sendHw) inp.noteOut(midiNote, false, 0)
+            if (holdHw[n]) inp.noteOut(midiNote, false, 0)
+            holdEmu[n] = false
+            holdHw[n] = false
         }
     }
 

@@ -488,11 +488,43 @@ class HardwareRecorder(private val context: Context, private val recordings: Rec
                     inputLabel = inputName,
                     diagnostics = "$baseDiag · ok=$ok empty=$empty err=$err (${frames / session.sampleRate.coerceAtLeast(1)}s)",
                 )
-                if (!stillRunning) break
+                if (!stillRunning) {
+                    // Unexpected USB detach or URB failure: clean up native handle, session, and pending file.
+                    if (running.get() || monitoring.get()) {
+                        running.set(false)
+                        monitoring.set(false)
+                        val detachedSession = directSession
+                        if (detachedSession != null) {
+                            directSession = null
+                            val detachedUri = directUri
+                            directUri = null
+                            val res = NativeEngine.usbAudioStop()
+                            detachedSession.close()
+                            val okFrames = res?.getOrNull(0) ?: frames
+                            if (detachedUri != null && okFrames > 0L) {
+                                recordings.publish(detachedUri)
+                                recordings.notifyChanged()
+                                lastSavedUri = detachedUri
+                            } else if (detachedUri != null) {
+                                recordings.delete(detachedUri)
+                                lastSavedUri = null
+                            }
+                            _state.value = HardwareCaptureState(
+                                recording = false,
+                                inputLabel = directInputLabel,
+                                diagnostics = baseDiag,
+                                error = "USB audio device disconnected.",
+                            )
+                        }
+                    }
+                    break
+                }
                 runCatching { Thread.sleep(80L) }
             }
         }, "HarborUac1Mon").apply { start() }
     }
+
+    fun isDirectUsbActive(): Boolean = directSession != null
 
     fun stop(): Uri? {
         running.set(false)

@@ -381,8 +381,17 @@ fun PlayScreen(ui: UiState, panel: PanelState, mode: LayoutMode, go: (Screen) ->
     var armedTarget by remember { mutableStateOf<LearnTarget?>(null) }
     val activeSource = connectedSources.firstOrNull { it.key == selectedSourceKey } ?: connectedSources.firstOrNull()
 
-    DisposableEffect(expressiveEngine, motionModulator) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, expressiveEngine, motionModulator) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                motionModulator.stop()
+                expressiveEngine.releaseAll()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             motionModulator.stop()
             expressiveEngine.close()
         }

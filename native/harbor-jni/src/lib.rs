@@ -871,6 +871,11 @@ pub extern "system" fn Java_com_markwhite_harbor_engine_NativeEngine_usbAudioSta
 ) -> jboolean {
     let mut slot = USB_AUDIO.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
+        #[cfg(unix)]
+        if wav_fd >= 0 {
+            use std::os::unix::io::FromRawFd;
+            drop(unsafe { std::fs::File::from_raw_fd(wav_fd) });
+        }
         return JNI_FALSE;
     }
     let (thru_prod, _, _) = ensure_thru();

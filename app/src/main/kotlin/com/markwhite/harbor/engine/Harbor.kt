@@ -132,6 +132,7 @@ class Harbor(
 
     @Volatile private var started = false
     @Volatile private var currentBoot = 0L
+    private val dockLock = kotlinx.coroutines.sync.Mutex()
     private var lastFlashRevision = -1L
     private var lastClockSteps = 0
     private var bootStartedMs = 0L
@@ -142,11 +143,11 @@ class Harbor(
     private var stalledSince = 0L
     private var stuckLogged = false
     private var downloadJob: Job? = null
-    private var paused = false
+    @Volatile private var paused = false
     private var lastAudioRetry = 0L
     /** Reopens since the output last ran; spaces the retries out and keeps the log readable. */
     private var audioRetries = 0
-    private var transientLoss = false
+    @Volatile private var transientLoss = false
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -250,37 +251,42 @@ class Harbor(
     fun boot(pkg: InstalledPackage, syx: ByteArray? = null, flushFirst: Boolean = true, usbPlug: Boolean = false) {
         ensureStarted()
         scope.launch {
-            if (flushFirst) flushSave()
-            val bytes = withContext(Dispatchers.IO) { store.read(pkg.sha) }
-            val sectors = withContext(Dispatchers.IO) { saves.read(pkg.sha) }
-            val id = bootIds.incrementAndGet()
-            currentBoot = id
-            usbPlugged = usbPlug
-            lastFlashRevision = -1
-            lastClockSteps = 0
-            _docked.value = Docked(pkg, catalog.byId(pkg.catalogId))
-            _master.value = settings.master(pkg.sha)
-            _save.value = if (sectors != null) SaveState.Saved(saves.savedAt(pkg.sha), saves.sectorCount(pkg.sha)) else SaveState.NotSaved
-            _phase.value = Phase.Booting
-            settings.lastSha = pkg.sha
-            store.markPlayed(pkg.sha)
-            NativeEngine.pot(_master.value)
-            val mhz = settings.clock(pkg.sha)
-            val auto = settings.autoClock(pkg.sha)
-            bootStartedMs = System.currentTimeMillis()
-            runningSinceMs = 0
-            lastState = RunState.Idle
-            EventLog.i("boot #$id ${pkg.title} (${pkg.sha.take(12)}): $mhz MHz${if (auto) " auto" else ""}" +
-                "${if (usbPlug) " usb" else ""}, " +
-                "${sectors?.let { it.size / 4100 } ?: 0} saved sectors${if (syx != null) ", with .syx" else ""}")
-            NativeEngine.boot(bytes, sectors, mhz, auto, syx, true, usbPlug, id)
+            dockLock.withLock {
+                if (flushFirst) flushSave()
+                val bytes = withContext(Dispatchers.IO) { store.read(pkg.sha) }
+                val sectors = withContext(Dispatchers.IO) { saves.read(pkg.sha) }
+                val id = bootIds.incrementAndGet()
+                currentBoot = id
+                paused = false
+                transientLoss = false
+                NativeEngine.setPaused(false)
+                usbPlugged = usbPlug
+                lastFlashRevision = -1
+                lastClockSteps = 0
+                _docked.value = Docked(pkg, catalog.byId(pkg.catalogId))
+                _master.value = settings.master(pkg.sha)
+                _save.value = if (sectors != null) SaveState.Saved(saves.savedAt(pkg.sha), saves.sectorCount(pkg.sha)) else SaveState.NotSaved
+                _phase.value = Phase.Booting
+                settings.lastSha = pkg.sha
+                store.markPlayed(pkg.sha)
+                NativeEngine.pot(_master.value)
+                val mhz = settings.clock(pkg.sha)
+                val auto = settings.autoClock(pkg.sha)
+                bootStartedMs = System.currentTimeMillis()
+                runningSinceMs = 0
+                lastState = RunState.Idle
+                EventLog.i("boot #$id ${pkg.title} (${pkg.sha.take(12)}): $mhz MHz${if (auto) " auto" else ""}" +
+                    "${if (usbPlug) " usb" else ""}, " +
+                    "${sectors?.let { it.size / 4100 } ?: 0} saved sectors${if (syx != null) ", with .syx" else ""}")
+                NativeEngine.boot(bytes, sectors, mhz, auto, syx, true, usbPlug, id)
+            }
         }
     }
 
     /** Ensure the docked firmware is running with [enableUsb] virtual USB-MIDI attached (reboots preserving flash if needed). */
     fun ensureUsbPlugged(enableUsb: Boolean) {
         val cur = _docked.value ?: return
-        if (usbPlugged == enableUsb && _phase.value == Phase.Running) return
+        if (usbPlugged == enableUsb && (_phase.value == Phase.Running || _phase.value == Phase.Booting)) return
         boot(cur.pkg, flushFirst = true, usbPlug = enableUsb)
     }
 
@@ -413,7 +419,7 @@ class Harbor(
         EventLog.i("pause: $reason")
         paused = true
         NativeEngine.setPaused(true)
-        if (_docked.value != null) _phase.value = Phase.Paused(reason)
+        if (_docked.value != null && _phase.value == Phase.Running) _phase.value = Phase.Paused(reason)
         scope.launch { flushSave() }
     }
 
@@ -493,8 +499,13 @@ class Harbor(
                             val m4aUri = runCatching {
                                 val (outUri, outFd) = recordings.create(r.name, firmware, fmt.ext, fmt.mime)
                                 outFd.close()
-                                recordings.transcodeWavToM4a(r.uri, outUri, settings.m4aBitrateKbps.value * 1000)
-                                outUri
+                                try {
+                                    recordings.transcodeWavToM4a(r.uri, outUri, settings.m4aBitrateKbps.value * 1000)
+                                    outUri
+                                } catch (e: Throwable) {
+                                    recordings.delete(outUri)
+                                    throw e
+                                }
                             }.getOrNull()
                             if (m4aUri != null) {
                                 recordings.delete(r.uri)
@@ -619,16 +630,18 @@ class Harbor(
 
     /** Remove a downloaded/imported firmware, unloading it first if docked, and optionally deleting its save. */
     suspend fun removePackage(pkg: InstalledPackage, deleteSave: Boolean) = withContext(Dispatchers.IO) {
-        if (_docked.value?.pkg?.sha == pkg.sha) {
-            if (!deleteSave) flushSave()
-            NativeEngine.unload()
-            currentBoot = 0
-            _docked.value = null
-            _phase.value = Phase.Empty
-            _save.value = SaveState.NotSaved
+        dockLock.withLock {
+            if (_docked.value?.pkg?.sha == pkg.sha) {
+                if (!deleteSave) flushSave()
+                NativeEngine.unload()
+                currentBoot = 0
+                _docked.value = null
+                _phase.value = Phase.Empty
+                _save.value = SaveState.NotSaved
+            }
+            store.remove(pkg.sha)
+            if (deleteSave) saves.reset(pkg.sha)
         }
-        store.remove(pkg.sha)
-        if (deleteSave) saves.reset(pkg.sha)
     }
 
     data class ImportSummary(val name: String, val sectors: Int, val pkg: ByteArray, val sectorBytes: ByteArray, val known: InstalledPackage?)
@@ -661,11 +674,13 @@ class Harbor(
 
     fun unload() {
         scope.launch {
-            flushSave()
-            NativeEngine.unload()
-            currentBoot = 0
-            _docked.value = null
-            _phase.value = Phase.Empty
+            dockLock.withLock {
+                flushSave()
+                NativeEngine.unload()
+                currentBoot = 0
+                _docked.value = null
+                _phase.value = Phase.Empty
+            }
         }
     }
 

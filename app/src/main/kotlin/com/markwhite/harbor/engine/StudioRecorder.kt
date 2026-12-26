@@ -68,6 +68,23 @@ class StudioRecorder(
                         hwGapsRepaired = hw.gapsRepaired,
                         error = hw.error,
                     )
+                    if (hw.error != null && !hw.recording && cur.active) {
+                        val failedSrc = activeSource
+                        activeSource = null
+                        if (failedSrc == RecordSource.StudioBoth) {
+                            harbor.stopRecordingStem()
+                        }
+                        if (startedClock) {
+                            midi.stopClock()
+                            startedClock = false
+                        }
+                        _state.value = _state.value.copy(
+                            active = false,
+                            elapsedMs = 0L,
+                            hwPeak = 0f,
+                            thruActive = false,
+                        )
+                    }
                 } else if (!cur.active) {
                     _state.value = cur.copy(
                         hwInputLabel = hw.inputLabel,
@@ -104,13 +121,17 @@ class StudioRecorder(
                     harbor.ensureStarted()
                     hardware.setThruParams(true, cur.thruGain, cur.thruDrive, cur.thruDelay)
                     val ok = if (activeSource == RecordSource.Hardware || activeSource == RecordSource.StudioBoth) {
-                        true
+                        // Only Direct USB UAC1 feeds ThruProducer; AudioRecord fallback does not.
+                        hardware.isDirectUsbActive()
                     } else {
                         hardware.startMonitor()
                     }
+                    if (!ok) {
+                        hardware.setThruParams(false, cur.thruGain, cur.thruDrive, cur.thruDelay)
+                    }
                     _state.value = _state.value.copy(
                         thruActive = ok,
-                        error = if (ok) null else hardware.state.value.error,
+                        error = if (ok) null else (hardware.state.value.error ?: "Live Thru requires Direct USB UAC1 audio."),
                     )
                 } else {
                     hardware.stopMonitor()
@@ -181,19 +202,19 @@ class StudioRecorder(
                             midi.startClock(settings.midiClockBpm.value)
                             startedClock = true
                         }
-                        val harborUri = harbor.startRecordingStem("$base (Harbor)", artist)
-                        if (harborUri == null) {
-                            if (startedClock) { midi.stopClock(); startedClock = false }
-                            harbor.emitEvent(HarborEvent.Message("Couldn't start Harbor stem recording."))
-                            return@withLock
-                        }
                         val hwOk = hardware.start(label = artist, customName = "$base (FM-1)", repairZeroGaps = settings.usbGapRepair.value)
                         if (!hwOk) {
-                            harbor.stopRecordingStem()
                             if (startedClock) { midi.stopClock(); startedClock = false }
                             val err = hardware.state.value.error ?: "Couldn't open USB / line-in audio input."
                             harbor.emitEvent(HarborEvent.Message(err))
                             _state.value = StudioRecordingState(error = err)
+                            return@withLock
+                        }
+                        val harborUri = harbor.startRecordingStem("$base (Harbor)", artist)
+                        if (harborUri == null) {
+                            hardware.stop()
+                            if (startedClock) { midi.stopClock(); startedClock = false }
+                            harbor.emitEvent(HarborEvent.Message("Couldn't start Harbor stem recording."))
                             return@withLock
                         }
                         activeSource = RecordSource.StudioBoth
@@ -227,7 +248,11 @@ class StudioRecorder(
                         val name = sessionBaseName
                         val uri = hardware.stop()
                         activeSource = null
-                        _state.value = _state.value.copy(active = false, elapsedMs = 0L, hwPeak = 0f)
+                        val keepThru = _state.value.thruActive && hardware.startMonitor()
+                        if (_state.value.thruActive && !keepThru) {
+                            hardware.setThruParams(false, _state.value.thruGain, _state.value.thruDrive, _state.value.thruDelay)
+                        }
+                        _state.value = _state.value.copy(active = false, elapsedMs = 0L, hwPeak = 0f, thruActive = keepThru)
                         if (uri != null) {
                             harbor.emitEvent(HarborEvent.Recorded(name, uri, 0L, "wav", "audio/x-wav"))
                         } else {
@@ -241,6 +266,11 @@ class StudioRecorder(
                         val hwUri = hardware.stop()
                         val harborRes = harbor.stopRecordingStem()
                         activeSource = null
+                        val keepThru = _state.value.thruActive && hardware.startMonitor()
+                        if (_state.value.thruActive && !keepThru) {
+                            hardware.setThruParams(false, _state.value.thruGain, _state.value.thruDrive, _state.value.thruDelay)
+                        }
+                        _state.value = _state.value.copy(thruActive = keepThru)
                         if (harborRes != null && hwUri != null) {
                             val mixName = "$base (Mix)"
                             val mixed = WavMixer.mixStems(context, recordings, harborRes.first, hwUri, mixName, artist)

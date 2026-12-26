@@ -96,13 +96,21 @@ impl ThruConsumer {
     /// Real-time safe: no allocations, no locks, no logging.
     pub fn mix_into(&mut self, out: &mut [f32], out_rate: u32) {
         if !self.params.enabled.load(Ordering::Acquire) || out_rate == 0 {
-            // Drain stale samples if disabled so re-enabling starts fresh.
+            // Drain stale samples and clear delay/resampler state so re-enabling starts clean.
             let n = self.ring.slots();
             if n > 0 {
                 if let Ok(chunk) = self.ring.read_chunk(n) {
                     chunk.commit_all();
                 }
             }
+            if !self.delay_l.is_empty() {
+                self.delay_l.fill(0.0);
+                self.delay_r.fill(0.0);
+            }
+            self.delay_idx = 0;
+            self.prev = [0.0; 2];
+            self.next = [0.0; 2];
+            self.pos = 1.0;
             return;
         }
 

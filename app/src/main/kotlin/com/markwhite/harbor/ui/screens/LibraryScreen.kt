@@ -419,7 +419,10 @@ fun LibraryScreen(
                                                 entry = entry,
                                                 docked = ui.docked?.pkg?.sha == pkg.sha,
                                                 saveSectors = sectors,
-                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onPlay = {
+                                                    if (ui.docked?.pkg?.sha != pkg.sha) app.harbor.boot(pkg)
+                                                    ui.go(Screen.Play)
+                                                },
                                                 onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
                                                 onDetails = { entry?.let { selected = it } ?: run { removingPkg = pkg } },
                                             )
@@ -433,7 +436,10 @@ fun LibraryScreen(
                                                 saveSectors = sectors,
                                                 saveBytes = saveBytes,
                                                 updateAvailable = isUpdateAvailable(entry, installed),
-                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onPlay = {
+                                                    if (ui.docked?.pkg?.sha != pkg.sha) app.harbor.boot(pkg)
+                                                    ui.go(Screen.Play)
+                                                },
                                                 onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
                                                 onEditNote = { editingNote = pkg },
                                                 onExport = { exportBackup(pkg) },
@@ -458,7 +464,10 @@ fun LibraryScreen(
                                                 entry = entry,
                                                 docked = ui.docked?.pkg?.sha == pkg.sha,
                                                 saveSectors = sectors,
-                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onPlay = {
+                                                    if (ui.docked?.pkg?.sha != pkg.sha) app.harbor.boot(pkg)
+                                                    ui.go(Screen.Play)
+                                                },
                                                 onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
                                                 onDetails = { entry?.let { selected = it } ?: run { removingPkg = pkg } },
                                             )
@@ -472,7 +481,10 @@ fun LibraryScreen(
                                                 saveSectors = sectors,
                                                 saveBytes = saveBytes,
                                                 updateAvailable = isUpdateAvailable(entry, installed),
-                                                onPlay = { app.harbor.boot(pkg); ui.go(Screen.Play) },
+                                                onPlay = {
+                                                    if (ui.docked?.pkg?.sha != pkg.sha) app.harbor.boot(pkg)
+                                                    ui.go(Screen.Play)
+                                                },
                                                 onToggleFavorite = { app.store.setFavorite(pkg.sha, !pkg.favorite) },
                                                 onEditNote = { editingNote = pkg },
                                                 onExport = { exportBackup(pkg) },

@@ -145,7 +145,7 @@ object UsbAudioDiscovery {
                 conn.releaseInterface(targetIface)
                 error("Could not select USB audio alt setting ${stream.altSetting}")
             }
-            val rate = stream.preferredRate()
+            var rate = stream.preferredRate()
             if (stream.rateControl) {
                 val rateBytes = byteArrayOf(
                     (rate and 0xFF).toByte(),
@@ -155,7 +155,16 @@ object UsbAudioDiscovery {
                 // UAC1 SET_CUR (0x01) to endpoint (0x22) for SAMPLING_FREQ_CONTROL (wValue = 0x0100)
                 val rc = conn.controlTransfer(0x22, 0x01, 0x0100, stream.endpointAddress, rateBytes, 3, 1000)
                 if (rc < 0) {
-                    EventLog.w("uac1: SET_CUR($rate Hz) returned $rc; using device default rate")
+                    // Query GET_CUR (0x81) from endpoint (0xA2) so WAV header & resampler match actual rate.
+                    val getBytes = ByteArray(3)
+                    val grc = conn.controlTransfer(0xA2, 0x81, 0x0100, stream.endpointAddress, getBytes, 3, 1000)
+                    if (grc >= 3) {
+                        val actual = (getBytes[0].toInt() and 0xFF) or
+                            ((getBytes[1].toInt() and 0xFF) shl 8) or
+                            ((getBytes[2].toInt() and 0xFF) shl 16)
+                        if (actual in 8_000..192_000) rate = actual
+                    }
+                    EventLog.w("uac1: SET_CUR returned $rc; using rate=$rate Hz")
                 }
             }
             val name = device.productName?.takeIf { it.isNotBlank() } ?: "USB Audio"

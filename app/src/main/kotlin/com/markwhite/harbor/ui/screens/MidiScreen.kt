@@ -408,10 +408,11 @@ private fun BluetoothScanSheet(midi: MidiHub, onDone: () -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { allowed = granted() }
     val found = remember { mutableStateListOf<BluetoothDevice>() }
     var scanning by remember { mutableStateOf(false) }
+    var scanTimedOut by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     val adapter = remember { context.getSystemService(BluetoothManager::class.java)?.adapter }
 
-    if (allowed && adapter?.isEnabled == true) {
+    if (allowed && adapter?.isEnabled == true && !scanTimedOut) {
         DisposableEffect(Unit) {
             val scanner = adapter.bluetoothLeScanner
             val cb = object : ScanCallback() {
@@ -424,7 +425,11 @@ private fun BluetoothScanSheet(midi: MidiHub, onDone: () -> Unit) {
             scanning = true
             onDispose { runCatching { scanner?.stopScan(cb) }; scanning = false }
         }
-        LaunchedEffect(Unit) { delay(20_000); scanning = false }
+        LaunchedEffect(Unit) {
+            delay(20_000)
+            scanTimedOut = true
+            scanning = false
+        }
     }
 
     ModalBottomSheet(onDismissRequest = onDone) {

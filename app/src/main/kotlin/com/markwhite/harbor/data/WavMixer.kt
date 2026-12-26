@@ -124,13 +124,15 @@ object WavMixer {
         var dataLen = (raw.size - 44).coerceAtLeast(0)
         while (pos + 8 <= raw.size) {
             val id = String(raw, pos, 4, Charsets.US_ASCII)
-            val size = readLe32(raw, pos + 4)
+            val size = readLe32(raw, pos + 4).toLong() and 0xFFFF_FFFFL
             if (id == "data") {
                 dataStart = pos + 8
-                dataLen = size.coerceIn(0, (raw.size - dataStart).coerceAtLeast(0))
+                dataLen = size.coerceIn(0L, (raw.size - dataStart).coerceAtLeast(0).toLong()).toInt()
                 break
             }
-            pos += 8 + size + (size and 1)
+            val next = pos.toLong() + 8L + size + (size and 1L)
+            if (next <= pos || next > raw.size) break
+            pos = next.toInt()
         }
         val count = dataLen / 2
         val out = ShortArray(count)
